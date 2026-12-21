@@ -217,11 +217,13 @@ final class MacroLLM
 
         if ($finished) {
             $fullContent = implode('', array_map(fn($c) => $c->delta, $chunks));
-            $finalResponse = new InternalResponse(
+            // Parenthesised on purpose: `new X(...)->m()` without them is PHP 8.4+ syntax, and composer.json promises
+            // ^8.1. Without the parentheses this file does not even parse on 8.1-8.3.
+            $finalResponse = (new InternalResponse(
                 content: $fullContent !== '' ? $fullContent : null,
                 finishReason: FinishReason::Stop,
                 usage: new Usage(),
-            )->withProviderName($answeredBy);
+            ))->withProviderName($answeredBy);
             yield new StreamChunk(delta: '', index: $index, finished: true, response: $finalResponse);
             return;
         }
