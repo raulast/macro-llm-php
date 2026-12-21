@@ -25,6 +25,8 @@ Config::fromArray([
             'api_key'       => null,     // optional for local providers
             'default_model' => 'llama3.2',
             'base_url'      => 'http://localhost:11434/v1', // developer-specific URL
+            'reasoning_effort' => 'none', // thinking models: skip reasoning on /v1
+            'extra_body'    => [],        // any other body field, e.g. ['temperature' => 0.2]
         ],
         'opencode-zen-go' => [
             'api_key'       => '${OPENCODE_ZEN_API_KEY}',
@@ -63,6 +65,8 @@ The canonical shape above is also the documented default for every key; the Defa
 | `retry_delay_ms` | `?int` | `null` | Per-provider backoff base delay override in ms. |
 | `extra_headers` | `array` | `[]` | Extra HTTP headers sent with every request to that provider. |
 | `fallback` | `array` | `[]` | Provider names to try, in order, when this one fails in a way another provider might survive. **Empty by default: no hop happens unless you ask for one.** See `providers.md` for which failures qualify. |
+| `extra_body` | `array` | `[]` | Fields merged into every request body sent to that provider (chat and stream), for wire options the package does not model, e.g. `['temperature' => 0.2, 'seed' => 7]`. A field the package builds (`model`, `messages`, `tools`, `stream`, `response_format`, ...) cannot be replaced: `ExtraBodyConflictException` is thrown before anything is sent. Provider-scoped, so a fallback provider never receives it; a per-request `configOverride` for the same provider replaces it. |
+| `reasoning_effort` | `?string` | `null` | Sent as the `reasoning_effort` body field. On Ollama's `/v1` endpoint `'none'` turns reasoning off for thinking models (measured on `lfm3:1.7b`: 10.5 s → 0.87 s); `think: false` is ignored on that endpoint. Setting it together with `extra_body['reasoning_effort']` is a conflict. Providers whose API has no such field reject it with their own 4xx. |
 
 The three nullable numeric fields — `timeout`, `retries`, and `retry_delay_ms` — are typed `?int`, where `null` means "not overridden — the global `Config` value wins".
 

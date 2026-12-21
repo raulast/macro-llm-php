@@ -96,6 +96,8 @@ final class Config
                     is_array($config['fallback'] ?? null) ? $config['fallback'] : [],
                     'is_string',
                 )),
+                extraBody: is_array($config['extra_body'] ?? null) ? $config['extra_body'] : [],
+                reasoningEffort: isset($config['reasoning_effort']) ? (string) $config['reasoning_effort'] : null,
             );
         }
 
@@ -149,6 +151,8 @@ final class Config
                 'retries'        => $provider->retries,
                 'extra_headers'  => $provider->extraHeaders,
                 'retry_delay_ms' => $provider->retryDelayMs,
+                'extra_body'     => $provider->extraBody,
+                'reasoning_effort' => $provider->reasoningEffort,
                 default          => null,
             };
         }

@@ -20,6 +20,7 @@ base; the eighteen concrete classes below extend it.
 | `VectorStoreException` | `MacroLLM\Exception` | static factories | A vector store was asked for something that would produce a plausible-looking wrong answer |
 | `ToolApprovalRequiredException` | `MacroLLM\Exception` | `noApprover()` | A tool requires approval and nobody is configured to answer; carries the pending call and the conversation |
 | `MissingApiKeyException` | `MacroLLM\Exception` | `string $provider` | API key missing before request |
+| `ExtraBodyConflictException` | `MacroLLM\Exception` | `string $providerName`, `string $field` | A provider's `extra_body` names a field the package builds, or repeats `reasoning_effort`; thrown before sending, never fails over |
 | `StreamInterruptedException` | `MacroLLM\Exception` | `array $chunks` | SSE stream dropped before finish |
 | `ToolNotFoundException` | `MacroLLM\Exception` | `string $toolName` | `ToolRegistry::get()` asked for a name never registered |
 | `MaxToolIterationsException` | `MacroLLM\Exception` | `int $iterations, InternalResponse $last` | Agent loop hit iteration cap |

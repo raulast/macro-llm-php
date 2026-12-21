@@ -133,6 +133,10 @@ return [
             // 'timeout' => 120,
             // 'retries' => 0,
             // 'extra_headers' => [],
+            // Thinking models (e.g. lfm3): 'none' skips reasoning on /v1, where `think: false` is ignored.
+            // 'reasoning_effort' => 'none',
+            // Extra request-body fields the package does not model; they cannot replace a field it builds.
+            // 'extra_body' => ['temperature' => 0.2],
         ],
 
         'llamacpp' => [

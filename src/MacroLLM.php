@@ -9,6 +9,7 @@ use MacroLLM\Agent\Agent;
 use MacroLLM\Agent\AgentConfig;
 use MacroLLM\Config\Config;
 use MacroLLM\Contract\ProviderInterface;
+use MacroLLM\Exception\ExtraBodyConflictException;
 use MacroLLM\Exception\MacroLLMException;
 use MacroLLM\Exception\MissingApiKeyException;
 use MacroLLM\Exception\ProviderFailoverException;
@@ -94,7 +95,7 @@ final class MacroLLM
             $this->providerChain($primary),
             $request,
             function (string $name, ProviderInterface $instance, Config $mergedConfig) use ($request): InternalResponse {
-                $payload = $instance->toPayload($request);
+                $payload = self::withProviderFields($name, $instance->toPayload($request), $mergedConfig);
 
                 $data = $this->send($name, fn (): array => (new HttpClient(
                     $instance->baseUrl(),
@@ -152,7 +153,7 @@ final class MacroLLM
             function (string $name, ProviderInterface $instance, Config $mergedConfig) use ($streamRequest, &$answeredBy): string {
                 $answeredBy = $name;
 
-                $payload = $instance->toPayload($streamRequest);
+                $payload = self::withProviderFields($name, $instance->toPayload($streamRequest), $mergedConfig);
 
                 return $this->send($name, fn (): string => (new HttpClient(
                     $instance->baseUrl(),
@@ -428,6 +429,45 @@ final class MacroLLM
      * @param  callable(string, ProviderInterface, Config): T   $attempt
      * @return T
      */
+    /**
+     * Adds the provider's own body fields — `reasoning_effort` and `extra_body` — to a built payload.
+     *
+     * Read from the MERGED config, so a per-request override of this provider wins, and looked up by the provider
+     * actually being attempted, so a fallback never inherits the primary's fields. A field the package already built
+     * is never replaced: that is a configuration error, raised before anything is sent.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private static function withProviderFields(string $name, array $payload, Config $config): array
+    {
+        $provider = $config->provider($name);
+
+        if ($provider === null) {
+            return $payload;
+        }
+
+        $fields = $provider->extraBody;
+
+        if ($provider->reasoningEffort !== null) {
+            if (array_key_exists('reasoning_effort', $fields)) {
+                throw new ExtraBodyConflictException($name, 'reasoning_effort');
+            }
+
+            $fields['reasoning_effort'] = $provider->reasoningEffort;
+        }
+
+        foreach ($fields as $field => $value) {
+            if (array_key_exists($field, $payload)) {
+                throw new ExtraBodyConflictException($name, (string) $field);
+            }
+
+            $payload[$field] = $value;
+        }
+
+        return $payload;
+    }
+
     private function throughChain(array $chain, InternalRequest $request, callable $attempt): mixed
     {
         $mergedConfig = $this->config->mergedWith($request->configOverride);
