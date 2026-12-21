@@ -5,7 +5,7 @@ Every exception the package throws, where it lives, how it is constructed, and w
 ## Exception catalog
 
 All package exceptions live in the `MacroLLM\Exception` namespace. `MacroLLMException` is the abstract
-base; the eighteen concrete classes below extend it.
+base; the nineteen concrete classes below extend it.
 
 | Exception | Namespace | Constructor args (descriptive shorthand) | When thrown |
 |---|---|---|---|
@@ -29,6 +29,7 @@ base; the eighteen concrete classes below extend it.
 | `MCPConnectionException` | `MacroLLM\Exception` | `string $url, string $detail` | MCP server unreachable |
 | `MCPToolCallException` | `MacroLLM\Exception` | `string $toolName, int $code, string $message` | MCP server returned error |
 | `ContainerBindingException` | `MacroLLM\Exception` | `string $containerClass` | PSR-11 container is read-only |
+| `DecisionValidationException` | `MacroLLM\Exception` | static factories, e.g. `questionCount()` | `DecisionRequest` violates the decision API contract (1-64 questions, criteria shape); thrown before sending, never fails over |
 
 ## Exposed properties
 

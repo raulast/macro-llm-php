@@ -356,6 +356,24 @@ final class MacroLLM
     }
 
     /**
+     * Ask a decision-capable model named questions about a state.
+     * The provider must implement DecisionProviderInterface.
+     */
+    public function decide(
+        \MacroLLM\Decision\DecisionRequest $request,
+        ?string $provider = null,
+    ): \MacroLLM\Decision\DecisionResponse {
+        $name     = $provider ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+        $instance = $this->providers->get($name);
+
+        if (!$instance instanceof \MacroLLM\Contract\DecisionProviderInterface) {
+            throw new \RuntimeException("Provider '{$name}' does not support decisions. Use a provider that implements DecisionProviderInterface.");
+        }
+
+        return $instance->decide($request);
+    }
+
+    /**
      * Returns the list of available models for the given provider.
      * Falls back to global default provider when $provider is null.
      * Returns an empty array if no provider is available.

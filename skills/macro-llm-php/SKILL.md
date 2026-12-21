@@ -90,6 +90,7 @@ other container: bind the client in your container and inject it — no Laravel 
 | `testing.md` | Faking a provider so your own tests need no network: `FakeGateway`, what gets recorded, and what is deliberately not faked. |
 | `vector-store.md` | Retrieval: the driver the package ships and what it costs, the search API, and the four guards that prevent a wrong answer instead of an error. |
 | `tool-approval.md` | Making a dangerous tool wait for a human: marking it, answering it, what each answer does, and how a raised decision resumes. |
+| `decisions.md` | Typed questions to a decision-capable model (`decide()`): `Question::choice()`/`score()`/`noul()`, validation limits, and why these models reject plain chat. |
 | `invariants.md` | Non-negotiable package behavior and contracts you must not break when extending or debugging. |
 
 ## Inline recipes
