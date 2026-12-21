@@ -16,6 +16,7 @@ use MacroLLM\Message\StreamChunk;
 use MacroLLM\Message\Usage;
 use MacroLLM\Tool\ToolCall;
 use MacroLLM\Tool\ToolDefinition;
+use MacroLLM\Tool\ToolWire;
 
 class AnthropicProvider extends AbstractProvider
 {
@@ -341,7 +342,7 @@ class AnthropicProvider extends AbstractProvider
             fn(ToolDefinition $tool) => [
                 'name' => $tool->name,
                 'description' => $tool->description,
-                'input_schema' => $tool->parameters,
+                'input_schema' => ToolWire::schema($tool->parameters),
             ],
             $tools,
         );

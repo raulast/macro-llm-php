@@ -23,6 +23,7 @@ use MacroLLM\Schema\SchemaDialect;
 use MacroLLM\Schema\SchemaNormalizer;
 use MacroLLM\Tool\ToolCall;
 use MacroLLM\Tool\ToolDefinition;
+use MacroLLM\Tool\ToolWire;
 
 /**
  * Cohere provider — uses native /v2/chat endpoint (not OpenAI-compatible).
@@ -71,7 +72,7 @@ final class CohereProvider extends AbstractProvider implements
                     'function' => [
                         'name'        => $t->name,
                         'description' => $t->description,
-                        'parameters'  => $t->parameters,
+                        'parameters'  => ToolWire::schema($t->parameters),
                     ],
                 ],
                 $request->tools,
@@ -138,7 +139,7 @@ final class CohereProvider extends AbstractProvider implements
             $toolCalls[] = new ToolCall(
                 id:        $tc['id'] ?? uniqid(),
                 name:      $tc['function']['name'] ?? '',
-                arguments: json_decode($tc['function']['arguments'] ?? '{}', true) ?: [],
+                arguments: ToolWire::arguments($tc['function']['arguments'] ?? null),
             );
         }
 

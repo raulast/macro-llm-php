@@ -57,22 +57,26 @@ treat each entry as a behavior contract, not a suggestion.
     default 500ms). `HttpClient` retries on connect failure and HTTP 429/500/502/503 with exponential
     backoff (`delay * 2^attempt`). Per-provider override via `ProviderConfig::$retries` and
     `$retryDelayMs` (both `?int` — null = use global).
+16. **Empty schema maps are JSON objects on the wire** — every provider passes tool schemas through
+    `ToolWire::schema()`, so `'properties' => []` reaches the provider as `{}` (Ollama rejects `[]` with
+    HTTP 400). Lists such as `required` stay lists. Parsed tool-call `arguments` accept a JSON string or an
+    already-decoded object (`ToolWire::arguments()`); anything else yields `[]`.
 
 ## Dependencies and integrations
 
-16. **`illuminate/http` is NOT required** for standalone or Slim usage. It is listed under `suggest`
+17. **`illuminate/http` is NOT required** for standalone or Slim usage. It is listed under `suggest`
     in `composer.json`. Laravel users already have it installed; the `MacroLLMServiceProvider`
     registers macros in `boot()`.
-17. **Slim config is user-created** — the `config/macro-llm.php` in Slim integration is created by the
+18. **Slim config is user-created** — the `config/macro-llm.php` in Slim integration is created by the
     user in their project. It is NOT auto-published, unlike Laravel's `vendor:publish`.
 
 ## Test suite
 
-18. **`composer test` runs the offline unit suite** — no API keys, hand-authored Guzzle MockHandler
+19. **`composer test` runs the offline unit suite** — no API keys, hand-authored Guzzle MockHandler
     fixtures. Run it for the current count rather than trusting a number written here: a document that pins a
     test count drifts by construction, and this one had drifted from 553/1189 to 781/1787 before anyone noticed.
     `composer test:integration` runs live tests against a
     local Ollama and self-skips when it is unreachable. PHPUnit 11 is in `require-dev`, so consumers on
     PHP 8.1 are unaffected; contributors need PHP 8.2+.
-19. **PHPUnit bootstrap and coverage scope** — `bootstrap=vendor/autoload.php`; the Unit suite excludes
+20. **PHPUnit bootstrap and coverage scope** — `bootstrap=vendor/autoload.php`; the Unit suite excludes
     `src/skill-macro-llm-php/` from the `<source>` coverage set.

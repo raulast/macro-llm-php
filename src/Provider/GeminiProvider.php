@@ -20,6 +20,7 @@ use MacroLLM\Schema\SchemaDialect;
 use MacroLLM\Schema\SchemaNormalizer;
 use MacroLLM\Tool\ToolCall;
 use MacroLLM\Tool\ToolDefinition;
+use MacroLLM\Tool\ToolWire;
 
 final class GeminiProvider extends AbstractProvider implements
     EmbeddingProviderInterface,
@@ -375,7 +376,7 @@ final class GeminiProvider extends AbstractProvider implements
             fn(ToolDefinition $tool) => [
                 'name' => $tool->name,
                 'description' => $tool->description,
-                'parameters' => $tool->parameters,
+                'parameters' => ToolWire::schema($tool->parameters),
             ],
             $tools,
         );

@@ -18,6 +18,7 @@ use MacroLLM\Schema\SchemaDialect;
 use MacroLLM\Schema\SchemaNormalizer;
 use MacroLLM\Tool\ToolCall;
 use MacroLLM\Tool\ToolDefinition;
+use MacroLLM\Tool\ToolWire;
 
 /**
  * Single normalizer shared by the 5 OpenAI-compatible providers.
@@ -119,7 +120,7 @@ class OpenAICompatibleProvider extends AbstractProvider
                 $toolCalls[] = new ToolCall(
                     id: $tc['id'],
                     name: $tc['function']['name'],
-                    arguments: json_decode($tc['function']['arguments'] ?? '{}', true) ?: [],
+                    arguments: ToolWire::arguments($tc['function']['arguments'] ?? null),
                 );
             }
         }
@@ -295,7 +296,7 @@ class OpenAICompatibleProvider extends AbstractProvider
                 'function' => [
                     'name' => $tool->name,
                     'description' => $tool->description,
-                    'parameters' => $tool->parameters,
+                    'parameters' => ToolWire::schema($tool->parameters),
                 ],
             ],
             $tools,

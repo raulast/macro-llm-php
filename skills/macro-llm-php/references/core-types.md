@@ -26,6 +26,7 @@ to a file under that tree (for example `MacroLLM\Message\InternalRequest` maps t
 | `ResponseFormat` | `MacroLLM\Message` | Structured output — JSON or JSON Schema enforcement |
 | `ToolDefinition` | `MacroLLM\Tool` | Tool name+schema+callable |
 | `ToolCall` | `MacroLLM\Tool` | Model-issued tool invocation |
+| `ToolWire` | `MacroLLM\Tool` | Wire shapes: empty schema maps (`properties`, `$defs`, ...) encode as `{}`; tool-call `arguments` accepted as JSON string or decoded object |
 | `ToolResult` | `MacroLLM\Tool` | Tool execution output |
 | `Config` | `MacroLLM\Config` | Package configuration |
 | `ProviderConfig` | `MacroLLM\Config` | Per-provider settings (`timeout`/`retries` are `?int`) |
