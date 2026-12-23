@@ -98,8 +98,3 @@ use MacroLLM\Observability\CompositeObserver;
 $observer = new CompositeObserver($loggingObserver, $callbackObserver);
 ```
 
-## Not covered yet
-
-`embed()`, `image()`, `audio()`, `transcribe()`, `translate()`, `decide()` and `rerank()` do not
-emit observations yet — only `chat()`, `stream()`, the `Agent` tool loop, HTTP retries, and
-provider failover do.

@@ -95,6 +95,38 @@ final class MacroLLM
     }
 
     /**
+     * Shared Request/Response/Error wrapper for the non-chat capabilities (embed/image/audio/transcribe/
+     * translate/decide/rerank). Emitted only once the provider has actually been resolved and type-checked
+     * by the caller (T3b, L9): the unsupported-provider RuntimeException path never reaches here, so it never
+     * emits a Request for a call that was never attempted.
+     *
+     * @template T
+     * @param  callable(): T       $call
+     * @param  (callable(T): ?Usage)|null  $usageOf
+     * @return T
+     */
+    private function observeCapability(string $capability, string $providerName, ?string $model, callable $call, ?callable $usageOf = null): mixed
+    {
+        $requestId = self::newRequestId();
+        $context = ['capability' => $capability];
+        $this->emit(Observation::request($requestId, $providerName, $model, $context));
+        $start = microtime(true);
+
+        try {
+            $result = $call();
+            $durationMs = (microtime(true) - $start) * 1000;
+            $usage = $usageOf !== null ? $usageOf($result) : null;
+            $this->emit(Observation::response($requestId, $providerName, $model, $durationMs, $usage, context: $context));
+
+            return $result;
+        } catch (\Throwable $e) {
+            $durationMs = (microtime(true) - $start) * 1000;
+            $this->emit(Observation::error($requestId, $providerName, $model, $durationMs, $e, context: $context));
+            throw $e;
+        }
+    }
+
+    /**
      * Registers one PendingRequest macro per provider.
      */
     public function registerMacros(): void
@@ -347,7 +379,13 @@ final class MacroLLM
             throw new \RuntimeException("Provider '{$name}' does not support embeddings. Use a provider that implements EmbeddingProviderInterface.");
         }
 
-        return $instance->embed($request);
+        return $this->observeCapability(
+            'embed',
+            $name,
+            $request->model ?? $this->config->provider($name)?->defaultModel,
+            fn (): \MacroLLM\Message\EmbeddingResponse => $instance->embed($request),
+            fn (\MacroLLM\Message\EmbeddingResponse $response): Usage => $response->usage,
+        );
     }
 
     /**
@@ -367,7 +405,12 @@ final class MacroLLM
             throw new \RuntimeException("Provider '{$name}' does not support image generation. Use a provider that implements ImageProviderInterface.");
         }
 
-        return $instance->generate($request);
+        return $this->observeCapability(
+            'image',
+            $name,
+            $request->model ?? $this->config->provider($name)?->defaultModel,
+            fn (): \MacroLLM\Message\ImageResponse => $instance->generate($request),
+        );
     }
 
     /**
@@ -385,7 +428,12 @@ final class MacroLLM
             throw new \RuntimeException("Provider '{$name}' does not support audio synthesis. Use a provider that implements AudioProviderInterface.");
         }
 
-        return $instance->synthesize($request);
+        return $this->observeCapability(
+            'audio',
+            $name,
+            $request->model ?? $this->config->provider($name)?->defaultModel,
+            fn (): \MacroLLM\Message\AudioResponse => $instance->synthesize($request),
+        );
     }
 
     /**
@@ -403,7 +451,12 @@ final class MacroLLM
             throw new \RuntimeException("Provider '{$name}' does not support transcription. Use a provider that implements AudioProviderInterface.");
         }
 
-        return $instance->transcribe($request);
+        return $this->observeCapability(
+            'transcribe',
+            $name,
+            $request->model ?? $this->config->provider($name)?->defaultModel,
+            fn (): \MacroLLM\Message\TranscriptionResponse => $instance->transcribe($request),
+        );
     }
 
     /**
@@ -421,7 +474,12 @@ final class MacroLLM
             throw new \RuntimeException("Provider '{$name}' does not support translation. Use a provider that implements TranslationProviderInterface.");
         }
 
-        return $instance->translate($request);
+        return $this->observeCapability(
+            'translate',
+            $name,
+            $request->model ?? $this->config->provider($name)?->defaultModel,
+            fn (): \MacroLLM\Message\TranscriptionResponse => $instance->translate($request),
+        );
     }
 
     /**
@@ -439,7 +497,12 @@ final class MacroLLM
             throw new \RuntimeException("Provider '{$name}' does not support reranking. Use a provider that implements RerankingProviderInterface.");
         }
 
-        return $instance->rerank($request);
+        return $this->observeCapability(
+            'rerank',
+            $name,
+            $request->model ?? $this->config->provider($name)?->defaultModel,
+            fn (): \MacroLLM\Message\RerankingResponse => $instance->rerank($request),
+        );
     }
 
     /**
@@ -457,7 +520,13 @@ final class MacroLLM
             throw new \RuntimeException("Provider '{$name}' does not support decisions. Use a provider that implements DecisionProviderInterface.");
         }
 
-        return $instance->decide($request);
+        return $this->observeCapability(
+            'decide',
+            $name,
+            $this->config->provider($name)?->defaultModel,
+            fn (): \MacroLLM\Decision\DecisionResponse => $instance->decide($request),
+            fn (\MacroLLM\Decision\DecisionResponse $response): Usage => new Usage(promptTokens: $response->inputTokens),
+        );
     }
 
     /**
