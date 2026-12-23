@@ -30,6 +30,7 @@ base; the nineteen concrete classes below extend it.
 | `MCPToolCallException` | `MacroLLM\Exception` | `string $toolName, int $code, string $message` | MCP server returned error |
 | `ContainerBindingException` | `MacroLLM\Exception` | `string $containerClass` | PSR-11 container is read-only |
 | `DecisionValidationException` | `MacroLLM\Exception` | static factories, e.g. `questionCount()` | `DecisionRequest` violates the decision API contract (1-64 questions, criteria shape); thrown before sending, never fails over |
+| `UnsupportedAudioFormatException` | `MacroLLM\Exception` | `string $providerName, string $format` | `OllamaProvider::synthesize()` was asked for a format other than `wav`/`pcm` (e.g. `mp3`); thrown before sending, no request is made |
 
 ## Exposed properties
 

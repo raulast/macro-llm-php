@@ -536,13 +536,13 @@ class OpenAICompatibleProviderTest extends TestCase
         $this->assertNotInstanceOf(AudioProviderInterface::class, $p);
     }
 
-    public function testOllamaImplementsEmbeddingOnly(): void
+    public function testOllamaImplementsEmbeddingAndAudio(): void
     {
         $p = new OllamaProvider(new ProviderConfig(apiKey: null, defaultModel: 'm'));
 
         $this->assertInstanceOf(EmbeddingProviderInterface::class, $p);
         $this->assertNotInstanceOf(ImageProviderInterface::class, $p);
-        $this->assertNotInstanceOf(AudioProviderInterface::class, $p);
+        $this->assertInstanceOf(AudioProviderInterface::class, $p);
     }
 
     public function testLlamaCppImplementsEmbeddingOnly(): void

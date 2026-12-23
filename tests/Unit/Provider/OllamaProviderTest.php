@@ -60,12 +60,12 @@ class OllamaProviderTest extends TestCase
         $this->assertStringStartsWith('Bearer local-secret', $headers['Authorization']);
     }
 
-    public function testImplementsEmbeddingOnly(): void
+    public function testImplementsEmbeddingAndAudio(): void
     {
         $p = $this->makeProvider();
 
         $this->assertInstanceOf(EmbeddingProviderInterface::class, $p);
         $this->assertNotInstanceOf(ImageProviderInterface::class, $p);
-        $this->assertNotInstanceOf(AudioProviderInterface::class, $p);
+        $this->assertInstanceOf(AudioProviderInterface::class, $p);
     }
 }

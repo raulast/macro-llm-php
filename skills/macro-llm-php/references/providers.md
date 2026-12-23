@@ -94,6 +94,14 @@ Non-chat capabilities are implemented by dedicated classes, because chat provide
 | `GeminiEmbeddingProvider` | Gemini embeddings |
 | `OllamaEmbeddingProvider` | Local Ollama embeddings |
 
+## Ollama local audio (STT + TTS)
+
+`OllamaProvider` also implements `AudioProviderInterface` directly (no separate sub-provider, no API key required): `$llm->transcribe(new TranscriptionRequest('/path.wav', model: 'lfm3-omni:latest'), provider: 'ollama')` and `$llm->audio(new AudioRequest(text: 'Hola', model: 'phonon:40m-es'), provider: 'ollama')`.
+
+- STT: `POST /v1/audio/transcriptions`, multipart `model`/`file`/optional `language`. `model` falls back to `ProviderConfig::defaultModel`, never OpenAI's `whisper-1`.
+- TTS: `POST /v1/audio/speech`, JSON `model`/`input`/optional `voice`/`response_format`. `model` falls back to `defaultModel`, never `tts-1`. `voice` is only sent when the request sets one — Ollama 400s on OpenAI's default `alloy`; phonon voices include Alba, Aldo, Alicia, Azucena, Borja, Candela, Celia, Danae, Guillermo, Iker, Izan, Jimena, Lalo, Leonel, Lucía-Sol, Marcos, Nerea, Nico, Noa, Nuno, Rebeca, Regina, Ulises, Ximena, Yael, or `default`.
+- Only `wav` and `pcm` are supported `AudioRequest` formats; omitting `format` reports `wav`. Any other format (`mp3`, `opus`, `aac`, `flac`, ...) throws `UnsupportedAudioFormatException` before any request is sent — see `exceptions.md`.
+
 ## Failover
 
 Configure a chain and a failed request hands over to the next provider instead of failing:

@@ -4,13 +4,19 @@ declare(strict_types=1);
 
 namespace MacroLLM\Provider;
 
+use MacroLLM\Contract\AudioProviderInterface;
 use MacroLLM\Contract\DecisionProviderInterface;
 use MacroLLM\Contract\EmbeddingProviderInterface;
 use MacroLLM\Decision\Answer;
 use MacroLLM\Decision\DecisionRequest;
 use MacroLLM\Decision\DecisionResponse;
+use MacroLLM\Exception\UnsupportedAudioFormatException;
+use MacroLLM\Message\AudioRequest;
+use MacroLLM\Message\AudioResponse;
+use MacroLLM\Message\TranscriptionRequest;
+use MacroLLM\Message\TranscriptionResponse;
 
-final class OllamaProvider extends OpenAICompatibleProvider implements DecisionProviderInterface, EmbeddingProviderInterface
+final class OllamaProvider extends OpenAICompatibleProvider implements AudioProviderInterface, DecisionProviderInterface, EmbeddingProviderInterface
 {
     use OpenAICapabilitiesTrait;
 
@@ -84,6 +90,58 @@ final class OllamaProvider extends OpenAICompatibleProvider implements DecisionP
         }
 
         return new DecisionResponse($answers, (int) ($response['usage']['input_tokens'] ?? 0));
+    }
+
+    /**
+     * `POST /v1/audio/speech`, wire contract measured live (odd/tasks/ollama-local-support.md L8). Only
+     * "wav" and "pcm" are accepted by Ollama as `response_format`; anything else is a 400, so it is
+     * refused up front instead of sent. `voice` defaults to Ollama's own "default" when omitted — sending
+     * OpenAI's "alloy" 400s.
+     */
+    public function synthesize(AudioRequest $request): AudioResponse
+    {
+        $format = $request->format ?? 'wav';
+        if ($format !== 'wav' && $format !== 'pcm') {
+            throw new UnsupportedAudioFormatException($this->name(), $format);
+        }
+
+        $payload = [
+            'model' => $request->model ?? $this->config->defaultModel,
+            'input' => $request->text,
+        ];
+        if ($request->voice !== null) {
+            $payload['voice'] = $request->voice;
+        }
+        if ($request->format !== null) {
+            $payload['response_format'] = $format;
+        }
+        if ($request->instructions !== null) {
+            $payload['instructions'] = $request->instructions;
+        }
+
+        $audio = $this->httpClient($this->config->timeout ?? 120)->postRaw('audio/speech', $payload);
+
+        return new AudioResponse($audio, $format);
+    }
+
+    /**
+     * `POST /v1/audio/transcriptions`, wire contract measured live (L8). Never defaults the model to
+     * OpenAI's "whisper-1" — Ollama has no such model.
+     */
+    public function transcribe(TranscriptionRequest $request): TranscriptionResponse
+    {
+        $multipart = [
+            ['name' => 'model', 'contents' => $request->model ?? $this->config->defaultModel],
+            ['name' => 'file', 'contents' => fn () => fopen($request->filePath, 'r'), 'filename' => basename($request->filePath)],
+        ];
+        if ($request->language !== null) {
+            $multipart[] = ['name' => 'language', 'contents' => $request->language];
+        }
+
+        $data = $this->httpClient($this->config->timeout ?? 120)
+            ->postMultipart('audio/transcriptions', $multipart);
+
+        return new TranscriptionResponse($data['text'] ?? '');
     }
 
     /**
