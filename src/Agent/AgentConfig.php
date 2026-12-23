@@ -9,6 +9,7 @@ use MacroLLM\Agent\Memory\NullMemory;
 use MacroLLM\Approval\Decision;
 use MacroLLM\Approval\PendingApproval;
 use MacroLLM\Contract\ConversationMemoryInterface;
+use MacroLLM\Message\GenerationOptions;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Tool\ToolDefinition;
 
@@ -32,6 +33,8 @@ final class AgentConfig
      *        `requiresApproval` runs; returning anything but `Decision::Approve` denies the call. Leave null when no
      *        tool needs approval. When a tool needs it and this is null, the agent THROWS rather than running the
      *        tool or denying it silently, so a human hears about it.
+     * @param GenerationOptions|null $options Generation parameters (temperature, maxTokens, topP, stop, seed)
+     *        carried on every request this agent builds. The request's own `options` wins when both are set.
      */
     public function __construct(
         public readonly ?string $provider = null,
@@ -44,5 +47,6 @@ final class AgentConfig
         public readonly ?Closure $onStep = null,
         public readonly ?ResponseFormat $responseFormat = null,
         public readonly ?Closure $approveToolCalls = null,
+        public readonly ?GenerationOptions $options = null,
     ) {}
 }

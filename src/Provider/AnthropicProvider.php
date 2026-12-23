@@ -7,6 +7,7 @@ namespace MacroLLM\Provider;
 use MacroLLM\Message\ContentPart;
 use MacroLLM\Message\ContentPartType;
 use MacroLLM\Exception\StructuredOutputUnsupportedException;
+use MacroLLM\Exception\UnsupportedGenerationOptionException;
 use MacroLLM\Exception\UnsupportedMediaException;
 use MacroLLM\Message\FinishReason;
 use MacroLLM\Message\InternalMessage;
@@ -67,9 +68,15 @@ class AnthropicProvider extends AbstractProvider
             $messages[] = $this->mapMessage($message);
         }
 
+        $options = $request->options;
+
+        if ($options !== null && $options->seed !== null) {
+            throw new UnsupportedGenerationOptionException('anthropic', 'seed');
+        }
+
         $payload = [
             'model' => $this->config->defaultModel,
-            'max_tokens' => 4096,
+            'max_tokens' => $options?->maxTokens ?? 4096,
             'messages' => $messages,
         ];
 
@@ -87,6 +94,18 @@ class AnthropicProvider extends AbstractProvider
 
         if ($request->responseFormat !== null) {
             $this->applyStructuredOutput($payload, $request);
+        }
+
+        if ($options !== null) {
+            if ($options->temperature !== null) {
+                $payload['temperature'] = $options->temperature;
+            }
+            if ($options->topP !== null) {
+                $payload['top_p'] = $options->topP;
+            }
+            if (count($options->stop) > 0) {
+                $payload['stop_sequences'] = $options->stop;
+            }
         }
 
         return $payload;

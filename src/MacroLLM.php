@@ -141,6 +141,7 @@ final class MacroLLM
             // response format makes structured output unreachable from the streaming path even where the
             // provider supports it.
             responseFormat: $request->responseFormat,
+            options: $request->options,
         );
 
         $answeredBy = $primary;

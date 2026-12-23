@@ -25,6 +25,7 @@ to a file under that tree (for example `MacroLLM\Message\InternalRequest` maps t
 | `ContentPartType` (enum) | `MacroLLM\Message` | Text\|ImageUrl\|ImageBase64\|ImageMedia\|Audio |
 | `MediaFile` | `MacroLLM\Message` | File (image or audio) passed by path, base64, or URL; converted to whatever each provider accepts |
 | `ResponseFormat` | `MacroLLM\Message` | Structured output — JSON or JSON Schema enforcement |
+| `GenerationOptions` | `MacroLLM\Message` | Generation parameters: `temperature`, `maxTokens`, `topP`, `stop`, `seed` |
 | `ToolDefinition` | `MacroLLM\Tool` | Tool name+schema+callable |
 | `ToolCall` | `MacroLLM\Tool` | Model-issued tool invocation |
 | `ToolWire` | `MacroLLM\Tool` | Wire shapes: empty schema maps (`properties`, `$defs`, ...) encode as `{}`; tool-call `arguments` accepted as JSON string or decoded object |
@@ -232,3 +233,28 @@ MB peak for a 20 MB file). This is a pre-existing limit of the base64-over-JSON 
 something `MediaPolicy` controls; keep `maxBytes` low enough for your deployment's memory
 budget, or prefer a provider/transport that accepts the file as a URL or multipart upload
 instead of base64 when the file is large.
+
+## GenerationOptions — generation parameters
+
+`GenerationOptions` (`MacroLLM\Message\GenerationOptions`) carries `temperature`, `maxTokens`, `topP`,
+`stop` (list of up to 4 strings — OpenAI's documented limit, applied to every provider so a request
+never fails only because of the provider it lands on), and `seed`. Construction validates ranges and
+throws `InvalidGenerationOptionsException` on an out-of-range value: `temperature` in `[0, 2]`, `topP`
+in `(0, 1]`, `maxTokens >= 1`, `stop` non-empty strings capped at 4 entries.
+
+Pass it as `InternalRequest(..., options: $options)` or `AgentConfig(..., options: $options)` — the
+request's own `options` wins when both are set. A field left `null` (or an empty `stop`) is never sent;
+with no `GenerationOptions` at all, a provider payload is identical to one built without this feature.
+
+| Provider | `temperature` | `maxTokens` | `topP` | `stop` | `seed` |
+|---|---|---|---|---|---|
+| OpenAI-compatible (all 10 subclasses, incl. Ollama) | `temperature` | `max_tokens` | `top_p` | `stop` | `seed` |
+| Anthropic | `temperature` | `max_tokens` (default stays `4096` when unset) | `top_p` | `stop_sequences` | **unsupported** — throws `UnsupportedGenerationOptionException` before sending |
+| Gemini | `generationConfig.temperature` | `generationConfig.maxOutputTokens` | `generationConfig.topP` | `generationConfig.stopSequences` | `generationConfig.seed` |
+| Cohere | `temperature` | `max_tokens` | `p` | `stop_sequences` | `seed` |
+
+Gemini merges these keys into whatever `generationConfig` the request already needed (e.g. a
+`responseSchema` for structured output) rather than replacing it.
+
+A provider `extra_body` field that names the same key `GenerationOptions` builds (e.g. `temperature`)
+raises the existing `ExtraBodyConflictException` — the two are mutually exclusive per field, per request.

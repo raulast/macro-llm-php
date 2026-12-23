@@ -5,7 +5,7 @@ Every exception the package throws, where it lives, how it is constructed, and w
 ## Exception catalog
 
 All package exceptions live in the `MacroLLM\Exception` namespace. `MacroLLMException` is the abstract
-base; the nineteen concrete classes below extend it.
+base; the twenty-one concrete classes below extend it.
 
 | Exception | Namespace | Constructor args (descriptive shorthand) | When thrown |
 |---|---|---|---|
@@ -33,6 +33,8 @@ base; the nineteen concrete classes below extend it.
 | `UnsupportedAudioFormatException` | `MacroLLM\Exception` | `string $providerName, string $format` | `OllamaProvider::synthesize()` was asked for a format other than `wav`/`pcm` (e.g. `mp3`); thrown before sending, no request is made |
 | `MediaFileException` | `MacroLLM\Exception` | static factories, e.g. `unreadablePath()`, `unsupportedScheme()`, `tooLarge()`, `privateNetworkBlocked()` | `MediaFile` construction or lazy URL fetch failed: unreadable path, invalid base64, non-http(s) scheme, non-2xx response, oversized body, ambiguous `from()` input, or an SSRF guard rejection (see `MediaPolicy` in core-types.md) — the fetch resolved to a private/reserved network address and `allowPrivateNetworks` was not set |
 | `UnsupportedMediaException` | `MacroLLM\Exception` | static factories `forAudio()`, `forImage()` | A provider has no wire mapping for an image/audio `MediaFile` part (Anthropic audio, Cohere audio and image); thrown before sending, the media is never silently dropped |
+| `InvalidGenerationOptionsException` | `MacroLLM\Exception` | message only | A `GenerationOptions` value is out of range (`temperature`, `topP`, `maxTokens`, `stop`) at construction time |
+| `UnsupportedGenerationOptionException` | `MacroLLM\Exception` | `string $providerName, string $option` | A provider cannot honour a `GenerationOptions` field — Anthropic has no `seed`; thrown before sending |
 
 ## Exposed properties
 

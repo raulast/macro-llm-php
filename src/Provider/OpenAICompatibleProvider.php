@@ -66,7 +66,35 @@ class OpenAICompatibleProvider extends AbstractProvider
             $payload['response_format'] = $this->mapResponseFormat($request->responseFormat);
         }
 
+        if ($request->options !== null) {
+            $payload = array_merge($payload, $this->mapGenerationOptions($request->options));
+        }
+
         return $payload;
+    }
+
+    /** @return array<string, mixed> */
+    private function mapGenerationOptions(\MacroLLM\Message\GenerationOptions $options): array
+    {
+        $mapped = [];
+
+        if ($options->temperature !== null) {
+            $mapped['temperature'] = $options->temperature;
+        }
+        if ($options->maxTokens !== null) {
+            $mapped['max_tokens'] = $options->maxTokens;
+        }
+        if ($options->topP !== null) {
+            $mapped['top_p'] = $options->topP;
+        }
+        if (count($options->stop) > 0) {
+            $mapped['stop'] = $options->stop;
+        }
+        if ($options->seed !== null) {
+            $mapped['seed'] = $options->seed;
+        }
+
+        return $mapped;
     }
 
     /**

@@ -19,6 +19,7 @@ final class InternalRequest
         public readonly ?Config $configOverride = null,
         public readonly bool $stream = false,
         public readonly ?ResponseFormat $responseFormat = null,
+        public readonly ?GenerationOptions $options = null,
     ) {}
 
     /** @param InternalMessage[] $messages */
@@ -30,6 +31,7 @@ final class InternalRequest
             configOverride: $this->configOverride,
             stream: $this->stream,
             responseFormat: $this->responseFormat,
+            options: $this->options,
         );
     }
 
@@ -41,6 +43,7 @@ final class InternalRequest
             configOverride: $this->configOverride,
             stream: $this->stream,
             responseFormat: $this->responseFormat,
+            options: $this->options,
         );
     }
 }

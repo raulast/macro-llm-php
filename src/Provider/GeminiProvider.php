@@ -87,7 +87,38 @@ final class GeminiProvider extends AbstractProvider implements
             $payload['generationConfig'] = $this->mapResponseFormat($request->responseFormat);
         }
 
+        if ($request->options !== null) {
+            $generationOptions = $this->mapGenerationOptions($request->options);
+            if ($generationOptions !== []) {
+                $payload['generationConfig'] = array_merge($payload['generationConfig'] ?? [], $generationOptions);
+            }
+        }
+
         return $payload;
+    }
+
+    /** @return array<string, mixed> */
+    private function mapGenerationOptions(\MacroLLM\Message\GenerationOptions $options): array
+    {
+        $mapped = [];
+
+        if ($options->temperature !== null) {
+            $mapped['temperature'] = $options->temperature;
+        }
+        if ($options->maxTokens !== null) {
+            $mapped['maxOutputTokens'] = $options->maxTokens;
+        }
+        if ($options->topP !== null) {
+            $mapped['topP'] = $options->topP;
+        }
+        if (count($options->stop) > 0) {
+            $mapped['stopSequences'] = $options->stop;
+        }
+        if ($options->seed !== null) {
+            $mapped['seed'] = $options->seed;
+        }
+
+        return $mapped;
     }
 
     /**
