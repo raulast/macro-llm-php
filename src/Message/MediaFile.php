@@ -452,7 +452,8 @@ final class MediaFile
 
     private function curlResolveEntry(string $host, int $port, ?string $ip): ?string
     {
-        if ($ip === null || filter_var($host, FILTER_VALIDATE_IP) !== false) {
+        // URL hosts carry IPv6 literals in brackets (`[::1]`); strip them so a literal is recognised as one.
+        if ($ip === null || filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false) {
             return null; // host is already a literal IP, nothing to pin
         }
 

@@ -685,6 +685,60 @@ final class MediaFileTest extends TestCase
         self::assertSame(['hop2.test:80:93.184.216.99'], $seen[1]);
     }
 
+    public function test_a_relative_redirect_is_resolved_against_the_current_url_and_pinned_as_that_host(): void
+    {
+        $seen = [];
+        $stack = HandlerStack::create(new MockHandler([
+            function (\Psr\Http\Message\RequestInterface $request, array $options) use (&$seen) {
+                $seen[] = [(string) $request->getUri(), $options['curl'][CURLOPT_RESOLVE] ?? null];
+
+                return new Response(302, ['Location' => '/b.wav']);
+            },
+            function (\Psr\Http\Message\RequestInterface $request, array $options) use (&$seen) {
+                $seen[] = [(string) $request->getUri(), $options['curl'][CURLOPT_RESOLVE] ?? null];
+
+                return new Response(200, [], 'ok');
+            },
+        ]));
+        $policy = MediaPolicy::default()
+            ->withDnsResolver(fn () => ['93.184.216.34'])
+            ->withHttpHandlerFactory(fn () => $stack);
+
+        self::assertSame('ok', MediaFile::fromUrl('http://hop1.test/dir/a.wav', policy: $policy)->bytes());
+        self::assertSame(['http://hop1.test/b.wav', ['hop1.test:80:93.184.216.34']], $seen[1]);
+    }
+
+    public function test_a_redirected_fetch_is_cached_and_never_repeated(): void
+    {
+        $history = [];
+        $stack = HandlerStack::create(new MockHandler([
+            new Response(302, ['Location' => 'http://hop2.test/b.wav']),
+            new Response(200, ['Content-Type' => 'audio/wav'], 'RIFFdata'),
+        ]));
+        $stack->push(\GuzzleHttp\Middleware::history($history));
+        $policy = MediaPolicy::default()
+            ->withDnsResolver(fn () => ['93.184.216.34'])
+            ->withHttpHandlerFactory(fn () => $stack);
+        $media = MediaFile::fromUrl('http://hop1.test/a.wav', policy: $policy);
+
+        self::assertSame('RIFFdata', $media->bytes());
+        self::assertSame(base64_encode('RIFFdata'), $media->base64());
+        self::assertSame('RIFFdata', $media->bytes());
+        self::assertCount(2, $history, 'one request per hop, and none after the first full fetch');
+    }
+
+    public function test_the_default_transport_is_an_explicit_curl_handler(): void
+    {
+        // Guzzle's own choice wraps curl with a StreamHandler for `stream: true`, which ignores CURLOPT_RESOLVE and
+        // would silently drop the DNS pin. The default (no test seam) must therefore be an explicit CurlHandler.
+        $media = MediaFile::fromUrl('http://example.test/a.wav', policy: MediaPolicy::default()->withCurlProbe(fn () => true));
+        $stack = (new \ReflectionMethod($media, 'resolveHandler'))->invoke($media);
+
+        self::assertInstanceOf(HandlerStack::class, $stack);
+        $handler = (new \ReflectionProperty(HandlerStack::class, 'handler'))->getValue($stack);
+        self::assertInstanceOf(\GuzzleHttp\Handler\CurlHandler::class, $handler);
+    }
+
     // --- fail-closed transport (T8d finding 2) ---
 
     public function test_default_transport_requires_curl_when_private_networks_are_not_allowed(): void
@@ -745,5 +799,21 @@ final class MediaFileTest extends TestCase
         $media = MediaFile::fromUrl('http://[2001:4860:4860::8888]/a.wav', policy: $policy);
 
         self::assertSame('ok', $media->bytes());
+    }
+
+    public function test_an_ipv6_literal_host_gets_no_resolve_entry(): void
+    {
+        $seen = [];
+        $stack = HandlerStack::create(new MockHandler([
+            function (\Psr\Http\Message\RequestInterface $request, array $options) use (&$seen) {
+                $seen[] = $options['curl'] ?? [];
+
+                return new Response(200, [], 'ok');
+            },
+        ]));
+        $policy = MediaPolicy::default()->withHttpHandlerFactory(fn () => $stack);
+
+        self::assertSame('ok', MediaFile::fromUrl('http://[2001:4860:4860::8888]/a.wav', policy: $policy)->bytes());
+        self::assertArrayNotHasKey(CURLOPT_RESOLVE, $seen[0], 'curl never consults CURLOPT_RESOLVE for a literal IP');
     }
 }
