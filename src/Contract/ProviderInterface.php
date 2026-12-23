@@ -21,7 +21,13 @@ interface ProviderInterface
     /** Normalize provider response array → InternalResponse. */
     public function toResponse(array $providerResponse): InternalResponse;
 
-    /** Parse one raw SSE data line into a StreamChunk, or null to skip. */
+    /**
+     * Parse one raw SSE data line into a StreamChunk, or null to skip.
+     *
+     * A chunk carrying a tool-call fragment sets `StreamChunk::$toolCallDeltas`; the caller assembles fragments
+     * across events, so this method stays stateless per call and providers stay safe to reuse across
+     * concurrent streams.
+     */
     public function parseStreamEvent(string $rawEvent, int $index): ?StreamChunk;
 
     public function supportsStreaming(): bool;

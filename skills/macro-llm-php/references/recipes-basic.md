@@ -97,6 +97,26 @@ foreach ($llm->stream(new InternalRequest([InternalMessage::user('Tell me a stor
 }
 ```
 
+**Tool calls stream too.** A request with tools can finish with `FinishReason::ToolCalls` instead of text: each
+provider reports tool-call fragments as they arrive (`$chunk->toolCallDeltas`, a list of `ToolCallDelta` with
+`index`, `id`, `name` and `argumentsDelta` — one event can carry several, e.g. Ollama's parallel calls; text that
+arrives in the same event is kept in `delta`), and the final chunk's `response->toolCalls`
+holds the fully assembled calls with parsed arguments — same shape as a non-streamed tool-calling response.
+
+```php
+foreach ($llm->stream($request) as $chunk) {
+    foreach ($chunk->toolCallDeltas as $fragment) {
+        echo "tool fragment #{$fragment->index}: {$fragment->name}{$fragment->argumentsDelta}\n";
+    }
+    if ($chunk->finished) {
+        foreach ($chunk->response->toolCalls as $call) {
+            // $call->arguments is already decoded
+        }
+    }
+}
+```
+
+
 Call `flush()` after each delta when streaming to a browser so the text is pushed out instead of buffered.
 
 ### Recipe 6: List Available Models

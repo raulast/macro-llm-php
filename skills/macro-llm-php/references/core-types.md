@@ -17,7 +17,9 @@ to a file under that tree (for example `MacroLLM\Message\InternalRequest` maps t
 | `InternalRequest` | `MacroLLM\Message` | Provider-agnostic request |
 | `InternalResponse` | `MacroLLM\Message` | Provider-agnostic response |
 | `InternalMessage` | `MacroLLM\Message` | Single conversation turn (text or `ContentPart[]` for multimodal) |
-| `StreamChunk` | `MacroLLM\Message` | Streaming delta |
+| `StreamChunk` | `MacroLLM\Message` | Streaming delta, optionally carrying a `ToolCallDelta` fragment |
+| `ToolCallDelta` | `MacroLLM\Message` | One tool-call fragment arriving mid-stream (`index`, `id`, `name`, `argumentsDelta`) |
+| `StreamAccumulator` | `MacroLLM\Message` | Assembles `ToolCallDelta` fragments across one stream into complete `ToolCall`s |
 | `Usage` | `MacroLLM\Message` | Token usage metadata |
 | `Role` (enum) | `MacroLLM\Message` | system\|user\|assistant\|tool |
 | `FinishReason` (enum) | `MacroLLM\Message` | Stop\|ToolCalls\|Length\|ContentFilter\|Error |

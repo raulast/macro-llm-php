@@ -20,6 +20,7 @@ use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\InternalResponse;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Message\StreamChunk;
+use MacroLLM\Message\ToolCallDelta;
 use MacroLLM\Message\Usage;
 use MacroLLM\Schema\SchemaDialect;
 use MacroLLM\Schema\SchemaNormalizer;
@@ -228,6 +229,20 @@ final class CohereProvider extends AbstractProvider implements
         if ($type === 'content-delta') {
             $delta = $data['delta']['message']['content']['text'] ?? '';
             return new StreamChunk(delta: $delta, index: $index, finished: false);
+        }
+
+        if ($type === 'tool-call-start' || $type === 'tool-call-delta') {
+            $tcIndex = $data['index'] ?? 0;
+            $tc = $data['delta']['message']['tool_calls'] ?? [];
+            $id = $tc['id'] ?? null;
+            $name = $tc['function']['name'] ?? null;
+            $argsDelta = $tc['function']['arguments'] ?? '';
+
+            return new StreamChunk(delta: '', index: $index, toolCallDeltas: [new ToolCallDelta(index: $tcIndex, id: $id, name: $name, argumentsDelta: $argsDelta)]);
+        }
+
+        if ($type === 'tool-call-end') {
+            return null;
         }
 
         if ($type === 'message-end') {

@@ -14,6 +14,7 @@ use MacroLLM\Message\MediaFile;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Message\Role;
 use MacroLLM\Message\StreamChunk;
+use MacroLLM\Message\ToolCallDelta;
 use MacroLLM\Message\Usage;
 use MacroLLM\Schema\SchemaDialect;
 use MacroLLM\Schema\SchemaNormalizer;
@@ -200,6 +201,30 @@ class OpenAICompatibleProvider extends AbstractProvider
 
         $delta = $data['choices'][0]['delta']['content'] ?? '';
         $finishReason = $data['choices'][0]['finish_reason'] ?? null;
+
+        $toolFragments = $data['choices'][0]['delta']['tool_calls'] ?? null;
+        if (is_array($toolFragments) && $toolFragments !== []) {
+            // One event can carry several fragments (Ollama sends parallel tool calls whole, in one event): every one
+            // is reported. Arguments may already be a decoded object; they are re-encoded so the accumulator can
+            // concatenate string pieces uniformly.
+            $toolCallDeltas = [];
+            foreach ($toolFragments as $position => $tc) {
+                $args = $tc['function']['arguments'] ?? '';
+                $toolCallDeltas[] = new ToolCallDelta(
+                    index: (int) ($tc['index'] ?? $position),
+                    id: $tc['id'] ?? null,
+                    name: $tc['function']['name'] ?? null,
+                    argumentsDelta: is_string($args) ? $args : json_encode((object) $args, JSON_THROW_ON_ERROR),
+                );
+            }
+
+            return new StreamChunk(
+                delta: is_string($delta) ? $delta : '',
+                index: $index,
+                finished: $finishReason !== null,
+                toolCallDeltas: $toolCallDeltas,
+            );
+        }
 
         return new StreamChunk(
             delta: $delta,

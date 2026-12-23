@@ -59,7 +59,9 @@ other container: bind the client in your container and inject it — no Laravel 
 | `Config` | `MacroLLM\Config\Config` | Config object built with `Config::fromArray()`; resolves `${ENV}` secrets lazily |
 | `ToolDefinition` | `MacroLLM\Tool\ToolDefinition` | Tool contract: name, description, JSON Schema parameters, callable |
 | `ToolRegistry` | `MacroLLM\Registry\ToolRegistry` | Registry returned by `$llm->tools()`; holds the callables tools call into |
-| `StreamChunk` | `MacroLLM\Message\StreamChunk` | One stream delta plus the `finished` flag and terminal `response` |
+| `StreamChunk` | `MacroLLM\Message\StreamChunk` | One stream delta plus the `finished` flag, tool-call fragments (`toolCallDeltas`, a list: one event can carry several), and terminal `response` |
+| `ToolCallDelta` | `MacroLLM\Message\ToolCallDelta` | One fragment of a tool call arriving mid-stream: `index`, `id`, `name`, `argumentsDelta` |
+| `StreamAccumulator` | `MacroLLM\Message\StreamAccumulator` | Internal: assembles `ToolCallDelta` fragments into complete `ToolCall`s within one `stream()` call |
 | `SchemaDialect` | `MacroLLM\Schema\SchemaDialect` | What a provider accepts: `OpenAi`, `Gemini` and `Cohere` |
 | `SchemaNormalizer` | `MacroLLM\Schema\SchemaNormalizer` | Rewrites a JSON Schema for a provider dialect, or refuses it by name |
 | `SchemaValidator` | `MacroLLM\Schema\SchemaValidator` | Checks a decoded value against a JSON Schema and reports the failing path |

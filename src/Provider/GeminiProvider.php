@@ -15,6 +15,7 @@ use MacroLLM\Message\InternalResponse;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Message\Role;
 use MacroLLM\Message\StreamChunk;
+use MacroLLM\Message\ToolCallDelta;
 use MacroLLM\Message\Usage;
 use MacroLLM\Schema\SchemaDialect;
 use MacroLLM\Schema\SchemaNormalizer;
@@ -204,8 +205,10 @@ final class GeminiProvider extends AbstractProvider implements
             return null;
         }
 
-        // Gemini streaming uses newline-delimited JSON objects (or JSON array elements)
-        $cleanedJson = ltrim($rawEvent, ',');
+        // Gemini streaming uses newline-delimited JSON objects (or JSON array elements). MacroLLM::stream()
+        // only calls this once a line is already known to start with "data: " (REST alt=sse), so that
+        // prefix is stripped here rather than assumed away.
+        $cleanedJson = ltrim(str_starts_with($rawEvent, 'data: ') ? substr($rawEvent, 6) : $rawEvent, ',');
         $data = json_decode($cleanedJson, true);
 
         if ($data === null) {
@@ -215,10 +218,26 @@ final class GeminiProvider extends AbstractProvider implements
         $candidate = $data['candidates'][0] ?? [];
         $parts = $candidate['content']['parts'] ?? [];
         $text = '';
+        $toolCallDelta = null;
 
-        foreach ($parts as $part) {
+        // Gemini sends the whole function call in one part, args already decoded. Each SSE event carries a
+        // distinct $index (assigned by the caller, one per chunk), so `$index` combined with the part's
+        // position is unique across the whole stream without this method holding any state of its own.
+        foreach ($parts as $position => $part) {
             if (isset($part['text'])) {
                 $text .= $part['text'];
+            }
+
+            if (isset($part['functionCall'])) {
+                $fc = $part['functionCall'];
+                $name = $fc['name'] ?? '';
+                $args = is_array($fc['args'] ?? null) ? $fc['args'] : [];
+                $toolCallDelta = new ToolCallDelta(
+                    index: $index * 1000 + $position,
+                    id: $fc['id'] ?? null,
+                    name: $name,
+                    argumentsDelta: json_encode($args) ?: '',
+                );
             }
         }
 
@@ -234,6 +253,7 @@ final class GeminiProvider extends AbstractProvider implements
             delta: $text,
             index: $index,
             finished: $finished,
+            toolCallDeltas: $toolCallDelta === null ? [] : [$toolCallDelta],
         );
     }
 

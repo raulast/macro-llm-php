@@ -176,6 +176,8 @@ final class MacroLLM
         $chunks = [];
         $index = 0;
         $finished = false;
+        // One accumulator per stream, never held on the provider instance: see StreamAccumulator's docblock.
+        $toolCalls = new \MacroLLM\Message\StreamAccumulator();
 
         // Parse SSE events from the response body
         $lines = explode("\n", $body);
@@ -197,6 +199,9 @@ final class MacroLLM
                 // Pass the full SSE line (including "data: " prefix) to parseStreamEvent,
                 // which expects the raw event string and strips the prefix itself.
                 $chunk = $providerInstance->parseStreamEvent($line, $index);
+                foreach ($chunk?->toolCallDeltas ?? [] as $tc) {
+                    $toolCalls->fragment($tc->index, $tc->id, $tc->name, $tc->argumentsDelta);
+                }
                 if ($chunk !== null) {
                     if ($chunk->finished) {
                         // Accumulate the delta from the finish chunk before stopping.
@@ -222,7 +227,8 @@ final class MacroLLM
             // ^8.1. Without the parentheses this file does not even parse on 8.1-8.3.
             $finalResponse = (new InternalResponse(
                 content: $fullContent !== '' ? $fullContent : null,
-                finishReason: FinishReason::Stop,
+                finishReason: $toolCalls->hasToolCalls() ? FinishReason::ToolCalls : FinishReason::Stop,
+                toolCalls: $toolCalls->toolCalls(),
                 usage: new Usage(),
             ))->withProviderName($answeredBy);
             yield new StreamChunk(delta: '', index: $index, finished: true, response: $finalResponse);

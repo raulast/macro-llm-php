@@ -15,6 +15,7 @@ use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\InternalResponse;
 use MacroLLM\Message\Role;
 use MacroLLM\Message\StreamChunk;
+use MacroLLM\Message\ToolCallDelta;
 use MacroLLM\Message\Usage;
 use MacroLLM\Tool\ToolCall;
 use MacroLLM\Tool\ToolDefinition;
@@ -239,10 +240,33 @@ class AnthropicProvider extends AbstractProvider
             return null;
         }
 
+        // content_block_start event: the start of a tool_use block carries id + name, no arguments yet.
+        if (($data['type'] ?? '') === 'content_block_start') {
+            $block = $data['content_block'] ?? [];
+            if (($block['type'] ?? '') === 'tool_use') {
+                $blockIndex = $data['index'] ?? 0;
+                $id = $block['id'] ?? null;
+                $name = $block['name'] ?? null;
+                return new StreamChunk(delta: '', index: $index, toolCallDeltas: [new ToolCallDelta(index: $blockIndex, id: $id, name: $name)]);
+            }
+            return null;
+        }
+
         // content_block_delta event
         if (($data['type'] ?? '') === 'content_block_delta') {
+            if (($data['delta']['type'] ?? '') === 'input_json_delta') {
+                $blockIndex = $data['index'] ?? 0;
+                $partial = $data['delta']['partial_json'] ?? '';
+                return new StreamChunk(delta: '', index: $index, toolCallDeltas: [new ToolCallDelta(index: $blockIndex, argumentsDelta: $partial)]);
+            }
+
             $text = $data['delta']['text'] ?? '';
             return new StreamChunk(delta: $text, index: $index);
+        }
+
+        // content_block_stop: nothing new to report, the tool_use block is already fully accumulated.
+        if (($data['type'] ?? '') === 'content_block_stop') {
+            return null;
         }
 
         // message_delta event (contains stop_reason)
