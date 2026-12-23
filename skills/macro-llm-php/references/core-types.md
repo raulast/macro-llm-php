@@ -55,6 +55,7 @@ to a file under that tree (for example `MacroLLM\Message\InternalRequest` maps t
 | `MCPServer` | `MacroLLM\Mcp` | MCP server implementation |
 | `MCPServerMiddleware` | `MacroLLM\Mcp` | PSR-15 MCP middleware |
 | `HttpClient` | `MacroLLM\Http` | Thin Guzzle wrapper (retry/backoff built-in) |
+ | `SseEventReader` | `MacroLLM\Http` | Splits a live response body into complete SSE events incrementally, as bytes arrive |
 
 ## Additional types
 

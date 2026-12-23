@@ -232,17 +232,17 @@ final class MacroLLM
         $streamModel = null;
 
         try {
-            $body = $this->throughChain(
+            $events = $this->throughChain(
                 $this->streamingChain($primary),
                 $request,
-                function (string $name, ProviderInterface $instance, Config $mergedConfig) use ($streamRequest, &$answeredBy, &$streamModel, $requestId): string {
+                function (string $name, ProviderInterface $instance, Config $mergedConfig) use ($streamRequest, &$answeredBy, &$streamModel, $requestId): \Generator {
                     $answeredBy = $name;
                     $streamModel = $mergedConfig->provider($name)?->defaultModel;
                     $this->emit(Observation::request($requestId, $name, $streamModel));
 
                     $payload = self::withProviderFields($name, $instance->toPayload($streamRequest), $mergedConfig);
 
-                    return $this->send($name, fn (): string => (new HttpClient(
+                    return $this->send($name, fn (): \Generator => (new HttpClient(
                         $instance->baseUrl(),
                         $instance->headers(),
                         $mergedConfig->timeout(),
@@ -255,7 +255,7 @@ final class MacroLLM
                         observer: $this->observer,
                         requestId: $requestId,
                         providerName: $name,
-                    ))->stream($instance->endpointPath(), $payload));
+                    ))->streamEvents($instance->endpointPath(), $payload));
                 },
                 $requestId
             );
@@ -281,9 +281,15 @@ final class MacroLLM
         $usageCompletionTokens = 0;
         $sawUsage = false;
 
-        // Parse SSE events from the response body
-        $lines = explode("\n", $body);
-        foreach ($lines as $line) {
+        // Parse SSE events incrementally as they arrive. Every event this codebase sees carries exactly one
+        // `data: ` line, but an event is still split into lines here (not assumed single-line) so a provider's
+        // own blank-line framing never has to match this loop's expectations.
+        foreach ($events as $event) {
+            if ($finished) {
+                break;
+            }
+
+            foreach (explode("\n", $event) as $line) {
             $line = trim($line);
 
             if ($line === '') {
@@ -335,6 +341,10 @@ final class MacroLLM
                     yield $chunk;
                     $index++;
                 }
+            }
+            if ($finished) {
+                break;
+            }
             }
         }
 

@@ -119,6 +119,13 @@ foreach ($llm->stream($request) as $chunk) {
 
 Call `flush()` after each delta when streaming to a browser so the text is pushed out instead of buffered.
 
+Streaming is incremental (it was not before: `HttpClient::stream()`, kept but deprecated, still buffers the whole
+body into one string). `HttpClient::streamEvents()` reads the live response body in small blocks via
+`SseEventReader` and `MacroLLM::stream()` yields each `StreamChunk` as its event arrives, not after the whole
+response has been received. Provider retries and failover (`fallback` chains) apply ONLY to the request that
+establishes the stream's status/headers, before any body byte is read — once bytes are flowing, a transport
+failure propagates unwrapped rather than silently re-sending to a different provider mid-response.
+
 ### Recipe 6: List Available Models
 
 `models()` reports the models a provider currently offers. It fetches from the provider's own API, which means it may perform an HTTP request — handle the empty-array case rather than assuming a live result. `ollama` and `llamacpp` report what is actually installed or loaded locally, while `anthropic` and `gemini` try HTTP first and fall back to a curated static list.

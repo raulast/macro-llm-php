@@ -121,7 +121,12 @@ final class HttpClient
         }
     }
 
-    /** Raw body string for SSE parsing. Retries on connect failure or 429/500/502/503. */
+    /**
+     * Raw SSE body as one string, read to the end before returning.
+     *
+     * @deprecated Kept for backward compatibility; it buffers the whole response, so nothing streams.
+     *             Use streamEvents(), which yields each SSE event as it arrives.
+     */
     public function stream(string $path, array $payload): string
     {
         $response = $this->request(
@@ -132,6 +137,31 @@ final class HttpClient
         );
 
         return (string) $response->getBody();
+    }
+
+    /**
+     * Starts the request and returns a lazy generator of complete SSE events, read incrementally from the
+     * live response body as bytes arrive — never the whole body first.
+     *
+     * Retries/failover (HC-11) apply only to THIS call, which establishes the response (status/headers) and
+     * returns before a single body byte has been read. Once the caller starts iterating the generator, a
+     * transport failure propagates unwrapped: by then, re-sending the request would splice two different
+     * responses into one output, which is worse than the failure it would hide. This method is not itself a
+     * generator function — it runs eagerly up to the point the generator is created — so a bad status is
+     * still reported by the time this method returns, exactly like the string-returning `stream()` it replaces.
+     *
+     * @return \Generator<int, string>
+     */
+    public function streamEvents(string $path, array $payload): \Generator
+    {
+        $response = $this->request(
+            fn (): ResponseInterface => $this->client->post(ltrim($path, '/'), [
+                'json'   => $payload,
+                'stream' => true,
+            ]),
+        );
+
+        return SseEventReader::events($response->getBody());
     }
 
     /**

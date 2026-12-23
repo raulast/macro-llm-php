@@ -88,13 +88,25 @@ final class HttpClientTest extends TestCase
         $client = $this->makeClient([new Response(400, [], '{"error":"bad request"}')]);
 
         try {
-            $client->stream('/completions', ['model' => 'test']);
+            $client->streamEvents('/completions', ['model' => 'test']);
             $this->fail('Expected a ProviderRequestException.');
         } catch (ProviderRequestException $e) {
             $this->assertNull($e->providerName, 'HttpClient must not invent a provider name.');
             $this->assertSame('http://test.example', $e->endpoint);
             $this->assertSame(400, $e->statusCode);
         }
+    }
+
+    /**
+     * `stream()` is public API documented with HttpClient; it must keep returning the raw SSE body after
+     * streamEvents() was added, so code written against it does not break.
+     */
+    public function testStreamStillReturnsTheRawBodyForBackwardCompatibility(): void
+    {
+        $sse = "data: {\"a\":1}\r\n\r\ndata: [DONE]\n\n"; // byte-exact, CRLF included
+        $client = $this->makeClient([new Response(200, ['Content-Type' => 'text/event-stream'], $sse)]);
+
+        $this->assertSame($sse, $client->stream('/completions', ['model' => 'test']));
     }
 
     // ---------------------------------------------------------------------------
