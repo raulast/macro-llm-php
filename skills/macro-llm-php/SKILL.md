@@ -82,6 +82,11 @@ other container: bind the client in your container and inject it — no Laravel 
 | `CallbackObserver` | `MacroLLM\Observability\CallbackObserver` | Forwards every `Observation` to a closure |
 | `LoggingObserver` | `MacroLLM\Observability\LoggingObserver` | Adapts observations to PSR-3 log calls |
 | `CompositeObserver` | `MacroLLM\Observability\CompositeObserver` | Fans one observation out to several observers |
+| `ContextWindow` | `MacroLLM\Context\ContextWindow` | Value object `AgentConfig` carries; trims the outgoing request to a token budget before every model turn |
+| `TruncateOldestStrategy` | `MacroLLM\Context\TruncateOldestStrategy` | Default context strategy: drops the oldest messages first, keeping system messages, the latest user turn, and tool-call/tool-result pairs intact |
+| `SummarizeOldestStrategy` | `MacroLLM\Context\SummarizeOldestStrategy` | Opt-in context strategy: summarizes the dropped prefix with one LLM call instead of discarding it |
+| `EstimatingTokenCounter` | `MacroLLM\Context\EstimatingTokenCounter` | Default token counter: chars/4 estimate, no tokenizer dependency |
+| `ContextOverflowException` | `MacroLLM\Exception\ContextOverflowException` | Thrown when even the protected minimum does not fit the context budget |
 
 ## When to use which reference
 
@@ -97,6 +102,7 @@ other container: bind the client in your container and inject it — no Laravel 
 | `structured-output.md` | JSON Schema normalization: which keywords each provider dialect accepts, and why an unsupported one is refused instead of dropped. |
 | `testing.md` | Faking a provider so your own tests need no network: `FakeGateway`, what gets recorded, and what is deliberately not faked. |
 | `vector-store.md` | Retrieval: the driver the package ships and what it costs, the search API, and the four guards that prevent a wrong answer instead of an error. |
+| `context-window.md` | Managing a limited context: the token estimate, the default truncation strategy's invariants, the opt-in LLM-summarization strategy, and wiring `ContextWindow` into an agent. |
 | `tool-approval.md` | Making a dangerous tool wait for a human: marking it, answering it, what each answer does, and how a raised decision resumes. |
 | `decisions.md` | Typed questions to a decision-capable model (`decide()`): `Question::choice()`/`score()`/`noul()`, validation limits, and why these models reject plain chat. |
 | `invariants.md` | Non-negotiable package behavior and contracts you must not break when extending or debugging. |

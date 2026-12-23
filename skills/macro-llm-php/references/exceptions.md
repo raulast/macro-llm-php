@@ -5,7 +5,7 @@ Every exception the package throws, where it lives, how it is constructed, and w
 ## Exception catalog
 
 All package exceptions live in the `MacroLLM\Exception` namespace. `MacroLLMException` is the abstract
-base; the twenty-one concrete classes below extend it.
+base; the twenty-two concrete classes below extend it.
 
 | Exception | Namespace | Constructor args (descriptive shorthand) | When thrown |
 |---|---|---|---|
@@ -28,6 +28,7 @@ base; the twenty-one concrete classes below extend it.
 | `SkillToolConflictException` | `MacroLLM\Exception` | `string $toolName, string $skill1, string $skill2` | Two skills define same tool |
 | `MCPConnectionException` | `MacroLLM\Exception` | `string $url, string $detail` | MCP server unreachable |
 | `MCPToolCallException` | `MacroLLM\Exception` | `string $toolName, int $code, string $message` | MCP server returned error |
+| `ContextOverflowException` | `MacroLLM\Exception` | `string $message` | `ContextWindow::fit()` could not fit even the protected minimum (system messages, the latest user turn, and any tool pair it depends on) into the budget — see `context-window.md` |
 | `ContainerBindingException` | `MacroLLM\Exception` | `string $containerClass` | PSR-11 container is read-only |
 | `DecisionValidationException` | `MacroLLM\Exception` | static factories, e.g. `questionCount()` | `DecisionRequest` violates the decision API contract (1-64 questions, criteria shape); thrown before sending, never fails over |
 | `UnsupportedAudioFormatException` | `MacroLLM\Exception` | `string $providerName, string $format` | `OllamaProvider::synthesize()` was asked for a format other than `wav`/`pcm` (e.g. `mp3`); thrown before sending, no request is made |

@@ -8,6 +8,7 @@ use Closure;
 use MacroLLM\Agent\Memory\NullMemory;
 use MacroLLM\Approval\Decision;
 use MacroLLM\Approval\PendingApproval;
+use MacroLLM\Context\ContextWindow;
 use MacroLLM\Contract\ConversationMemoryInterface;
 use MacroLLM\Message\GenerationOptions;
 use MacroLLM\Message\ResponseFormat;
@@ -35,6 +36,9 @@ final class AgentConfig
      *        tool or denying it silently, so a human hears about it.
      * @param GenerationOptions|null $options Generation parameters (temperature, maxTokens, topP, stop, seed)
      *        carried on every request this agent builds. The request's own `options` wins when both are set.
+     * @param ContextWindow|null $contextWindow When set, applied to the outgoing request before EVERY model
+     *        turn (`run()` and `stream()`) — trims what is sent, never memory. Null (default) is byte-identical
+     *        to today's behaviour: the full history is always sent.
      */
     public function __construct(
         public readonly ?string $provider = null,
@@ -48,5 +52,6 @@ final class AgentConfig
         public readonly ?ResponseFormat $responseFormat = null,
         public readonly ?Closure $approveToolCalls = null,
         public readonly ?GenerationOptions $options = null,
+        public readonly ?ContextWindow $contextWindow = null,
     ) {}
 }

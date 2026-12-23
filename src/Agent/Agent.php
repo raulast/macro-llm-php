@@ -59,7 +59,7 @@ final class Agent
         do {
             $stepIteration++;
 
-            $response = $this->llm->chat($request, $providerName);
+            $response = $this->llm->chat($this->fitForSending($request), $providerName);
 
             $this->recordAssistantResponse($response);
 
@@ -102,7 +102,7 @@ final class Agent
             $stepIteration++;
 
             $response = null;
-            foreach ($this->llm->stream($request, $providerName) as $chunk) {
+            foreach ($this->llm->stream($this->fitForSending($request), $providerName) as $chunk) {
                 if ($chunk->finished) {
                     $response = $chunk->response;
                     break;
@@ -127,6 +127,12 @@ final class Agent
 
             $request = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations);
         } while (true);
+    }
+
+    /** Applies {@see AgentConfig::$contextWindow} before a model turn; null → the request is sent as-is. */
+    private function fitForSending(InternalRequest $request): InternalRequest
+    {
+        return $this->config->contextWindow?->fit($request) ?? $request;
     }
 
     /**
