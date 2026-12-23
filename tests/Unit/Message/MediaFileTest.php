@@ -248,7 +248,14 @@ final class MediaFileTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('privateIpProvider')]
     public function test_fetch_rejects_private_and_reserved_ip_by_default(string $ip): void
     {
-        $policy = MediaPolicy::default()->withDnsResolver(fn () => [$ip]);
+        $stack = HandlerStack::create(new MockHandler([
+            function (): void {
+                self::fail('No HTTP request should be made for a blocked IP.');
+            },
+        ]));
+        $policy = MediaPolicy::default()
+            ->withDnsResolver(fn () => [$ip])
+            ->withHttpHandlerFactory(fn () => $stack);
         $media = MediaFile::fromUrl('http://blocked.test/a.wav', policy: $policy);
 
         $this->expectException(MediaFileException::class);
@@ -259,11 +266,26 @@ final class MediaFileTest extends TestCase
 
     public function test_fetch_rejects_hostname_with_one_public_and_one_private_address(): void
     {
-        $policy = MediaPolicy::default()->withDnsResolver(fn () => ['93.184.216.34', '10.0.0.5']);
+        $calls = 0;
+        $stack = HandlerStack::create(new MockHandler([
+            function () use (&$calls) {
+                $calls++;
+                self::fail('No HTTP request should be made when any resolved address is private.');
+            },
+        ]));
+        $policy = MediaPolicy::default()
+            ->withDnsResolver(fn () => ['93.184.216.34', '10.0.0.5'])
+            ->withHttpHandlerFactory(fn () => $stack);
         $media = MediaFile::fromUrl('http://mixed.test/a.wav', policy: $policy);
 
-        $this->expectException(MediaFileException::class);
-        $media->base64();
+        try {
+            $media->base64();
+            self::fail('Expected a MediaFileException.');
+        } catch (MediaFileException $e) {
+            self::assertStringContainsString('mixed.test', $e->getMessage());
+            self::assertStringContainsString('allowPrivateNetworks', $e->getMessage());
+        }
+        self::assertSame(0, $calls);
     }
 
     public function test_fetch_allows_private_ip_when_policy_opts_in(): void
@@ -618,5 +640,110 @@ final class MediaFileTest extends TestCase
         $this->expectException(MediaFileException::class);
         $this->expectExceptionMessage('neither an http(s) URL');
         MediaFile::from('this is definitely not base64 nor a path @@@###');
+    }
+
+    // --- redirect hops: per-hop DNS pinning (T8d finding 1) ---
+
+    public function test_redirect_hop_is_rejected_before_the_second_request_when_its_host_resolves_private(): void
+    {
+        $stack = HandlerStack::create(new MockHandler([
+            new Response(302, ['Location' => 'http://evil.test/a.wav']),
+            // No second entry: a second request must never be issued.
+        ]));
+        $policy = MediaPolicy::default()
+            ->withDnsResolver(fn (string $host) => $host === 'evil.test' ? ['10.0.0.1'] : ['93.184.216.34'])
+            ->withHttpHandlerFactory(fn () => $stack);
+        $media = MediaFile::fromUrl('http://safe.test/a.wav', policy: $policy);
+
+        $this->expectException(MediaFileException::class);
+        $this->expectExceptionMessage('evil.test');
+        $media->base64();
+    }
+
+    public function test_each_redirect_hop_is_pinned_to_its_own_validated_host(): void
+    {
+        $seen = [];
+        $stack = HandlerStack::create(new MockHandler([
+            function (\Psr\Http\Message\RequestInterface $request, array $options) use (&$seen) {
+                $seen[] = $options['curl'][CURLOPT_RESOLVE] ?? null;
+
+                return new Response(302, ['Location' => 'http://hop2.test/b.wav']);
+            },
+            function (\Psr\Http\Message\RequestInterface $request, array $options) use (&$seen) {
+                $seen[] = $options['curl'][CURLOPT_RESOLVE] ?? null;
+
+                return new Response(200, [], 'ok');
+            },
+        ]));
+        $policy = MediaPolicy::default()
+            ->withDnsResolver(fn (string $host) => $host === 'hop2.test' ? ['93.184.216.99'] : ['93.184.216.34'])
+            ->withHttpHandlerFactory(fn () => $stack);
+        $media = MediaFile::fromUrl('http://hop1.test/a.wav', policy: $policy);
+
+        self::assertSame('ok', $media->bytes());
+        self::assertSame(['hop1.test:80:93.184.216.34'], $seen[0]);
+        self::assertSame(['hop2.test:80:93.184.216.99'], $seen[1]);
+    }
+
+    // --- fail-closed transport (T8d finding 2) ---
+
+    public function test_default_transport_requires_curl_when_private_networks_are_not_allowed(): void
+    {
+        // ext-curl is compiled into the PHP used here, so its absence is simulated per policy instance.
+        // No handler factory is set: this is the DEFAULT transport path, and nothing may be sent.
+        $policy = MediaPolicy::default()
+            ->withDnsResolver(fn () => ['93.184.216.34'])
+            ->withCurlProbe(fn () => false);
+        $media = MediaFile::fromUrl('http://example.test/a.wav', policy: $policy);
+
+        $this->expectException(MediaFileException::class);
+        $this->expectExceptionMessage('ext-curl');
+        $media->bytes();
+    }
+
+    public function test_without_curl_private_networks_opt_in_does_not_require_pinning(): void
+    {
+        // With allowPrivateNetworks the package does not promise pinning, so the missing-curl guard must not fire.
+        $history = [];
+        $stack = \GuzzleHttp\HandlerStack::create(new \GuzzleHttp\Handler\MockHandler([new \GuzzleHttp\Psr7\Response(200, ['Content-Type' => 'audio/wav'], 'RIFF')]));
+        $stack->push(\GuzzleHttp\Middleware::history($history));
+        $policy = MediaPolicy::default()
+            ->withAllowPrivateNetworks(true)
+            ->withCurlProbe(fn () => false)
+            ->withHttpHandlerFactory(fn () => $stack);
+
+        $this->assertSame('RIFF', MediaFile::fromUrl('http://127.0.0.1/a.wav', policy: $policy)->bytes());
+        $this->assertCount(1, $history);
+    }
+
+    // --- IPv6 literal URLs (T8d finding 5, advisory) ---
+
+    /** @return list<array{0: string}> */
+    public static function blockedIpv6LiteralUrlProvider(): array
+    {
+        return [
+            'loopback'     => ['http://[::1]/a.wav'],
+            'unique-local' => ['http://[fc00::1]/a.wav'],
+            'link-local'   => ['http://[fe80::1]/a.wav'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('blockedIpv6LiteralUrlProvider')]
+    public function test_ipv6_literal_url_is_rejected_by_default(string $url): void
+    {
+        $media = MediaFile::fromUrl($url);
+
+        $this->expectException(MediaFileException::class);
+        $this->expectExceptionMessage('allowPrivateNetworks');
+        $media->bytes();
+    }
+
+    public function test_public_ipv6_literal_url_is_accepted(): void
+    {
+        $stack = HandlerStack::create(new MockHandler([new Response(200, [], 'ok')]));
+        $policy = MediaPolicy::default()->withHttpHandlerFactory(fn () => $stack);
+        $media = MediaFile::fromUrl('http://[2001:4860:4860::8888]/a.wav', policy: $policy);
+
+        self::assertSame('ok', $media->bytes());
     }
 }

@@ -7,10 +7,11 @@ namespace MacroLLM\Message;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Handler\CurlHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Psr7\UriResolver;
+use GuzzleHttp\Psr7\Utils;
 use MacroLLM\Exception\MediaFileException;
-use Psr\Http\Message\RequestInterface;
-use Psr\Http\Message\ResponseInterface;
-use Psr\Http\Message\UriInterface;
 
 /**
  * A file (image or audio) passed by path, raw base64, or URL. Every provider converts it to
@@ -212,49 +213,67 @@ final class MediaFile
         return $this->cachedBytes;
     }
 
+    private const MAX_REDIRECTS = 3;
+
     private function ensureFetched(): void
     {
         if ($this->cachedBytes !== null) {
             return;
         }
 
-        $host             = (string) parse_url($this->rawUrl, PHP_URL_HOST);
-        $pinnedIp         = $this->assertHostAllowedAndPickIp($host);
-        $port             = $this->resolvePort($this->rawUrl);
-        $curlResolveEntry = $this->curlResolveEntry($host, $port, $pinnedIp);
-
-        $client = new Client([
+        $client  = new Client([
             'connect_timeout' => 10,
             'timeout'         => 30,
-            'allow_redirects' => [
-                'max'         => 3,
-                'protocols'   => ['http', 'https'],
-                'strict'      => true,
-                'on_redirect' => function (RequestInterface $request, ResponseInterface $response, UriInterface $uri): void {
-                    $this->assertRedirectTargetAllowed($uri);
-                },
-            ],
-            'http_errors' => true,
-            'curl'        => $curlResolveEntry !== null ? [CURLOPT_RESOLVE => [$curlResolveEntry]] : [],
-            'handler'     => $this->policy->httpHandlerFactory !== null ? ($this->policy->httpHandlerFactory)() : null,
+            'allow_redirects' => false,
+            'http_errors'     => true,
+            'handler'         => $this->resolveHandler(),
         ]);
 
-        try {
-            $response = $client->request('GET', $this->rawUrl, ['stream' => true]);
-        } catch (BadResponseException $e) {
-            throw MediaFileException::fetchFailed($this->rawUrl, $e->getResponse()->getStatusCode());
-        } catch (GuzzleException $e) {
-            throw MediaFileException::fetchError($this->rawUrl, $e->getMessage());
-        }
+        $currentUrl = $this->rawUrl;
+        $hop        = 0;
 
-        $status = $response->getStatusCode();
-        if ($status < 200 || $status >= 300) {
-            throw MediaFileException::fetchFailed($this->rawUrl, $status);
+        while (true) {
+            self::assertHttpScheme($currentUrl);
+
+            $host             = (string) parse_url($currentUrl, PHP_URL_HOST);
+            $pinnedIp         = $this->assertHostAllowedAndPickIp($host, $currentUrl);
+            $port             = $this->resolvePort($currentUrl);
+            $curlResolveEntry = $this->curlResolveEntry($host, $port, $pinnedIp);
+
+            try {
+                $response = $client->request('GET', $currentUrl, [
+                    'stream' => true,
+                    'curl'   => $curlResolveEntry !== null ? [CURLOPT_RESOLVE => [$curlResolveEntry]] : [],
+                ]);
+            } catch (BadResponseException $e) {
+                throw MediaFileException::fetchFailed($currentUrl, $e->getResponse()->getStatusCode());
+            } catch (GuzzleException $e) {
+                throw MediaFileException::fetchError($currentUrl, $e->getMessage());
+            }
+
+            $status = $response->getStatusCode();
+
+            if ($status >= 300 && $status < 400) {
+                $location = $response->getHeaderLine('Location');
+                $hop++;
+                if ($location === '' || $hop > self::MAX_REDIRECTS) {
+                    throw MediaFileException::fetchError($currentUrl, 'too many redirects (max ' . self::MAX_REDIRECTS . ').');
+                }
+
+                $currentUrl = (string) UriResolver::resolve(Utils::uriFor($currentUrl), Utils::uriFor($location));
+                continue;
+            }
+
+            if ($status < 200 || $status >= 300) {
+                throw MediaFileException::fetchFailed($currentUrl, $status);
+            }
+
+            break;
         }
 
         $declaredLength = $response->getHeaderLine('Content-Length');
         if ($declaredLength !== '' && (int) $declaredLength > $this->maxBytes) {
-            throw MediaFileException::tooLarge($this->rawUrl, (int) $declaredLength, $this->maxBytes);
+            throw MediaFileException::tooLarge($currentUrl, (int) $declaredLength, $this->maxBytes);
         }
 
         $body   = $response->getBody();
@@ -264,7 +283,7 @@ final class MediaFile
             $chunk = $body->read(8192);
             $read += strlen($chunk);
             if ($read > $this->maxBytes) {
-                throw MediaFileException::tooLarge($this->rawUrl, $read, $this->maxBytes);
+                throw MediaFileException::tooLarge($currentUrl, $read, $this->maxBytes);
             }
             $buffer .= $chunk;
         }
@@ -273,22 +292,46 @@ final class MediaFile
             $contentType  = $response->getHeaderLine('Content-Type');
             $this->mime = $contentType !== ''
                 ? trim(explode(';', $contentType)[0])
-                : (self::mimeFromExtensionOrNull($this->rawUrl) ?? 'application/octet-stream');
+                : (self::mimeFromExtensionOrNull($currentUrl) ?? 'application/octet-stream');
         }
 
         $this->cachedBytes = $buffer;
     }
 
     /**
-     * Resolves `$host`, rejects if any resolved address is private/reserved (unless the policy
-     * allows it), and returns an address to pin the connection to (DNS-rebinding guard).
+     * The production transport, chosen so that redirect-hop pinning (see {@see ensureFetched()})
+     * never silently no-ops. `$policy->httpHandlerFactory` is a test-only seam for injecting a
+     * `MockHandler`; the real path below is what every non-test caller gets.
      */
-    private function assertHostAllowedAndPickIp(string $host): ?string
+    private function resolveHandler(): ?HandlerStack
+    {
+        if ($this->policy->httpHandlerFactory !== null) {
+            return ($this->policy->httpHandlerFactory)();
+        }
+
+        if ($this->policy->allowPrivateNetworks) {
+            return null;
+        }
+
+        $curlAvailable = $this->policy->curlProbe !== null ? (bool) ($this->policy->curlProbe)() : extension_loaded('curl');
+        if (!$curlAvailable) {
+            throw MediaFileException::curlExtensionRequired();
+        }
+
+        return HandlerStack::create(new CurlHandler());
+    }
+
+    /**
+     * Resolves `$host`, rejects if any resolved address is private/reserved (unless the policy
+     * allows it), and returns an address to pin the connection to (DNS-rebinding guard). Called
+     * before every hop's request, so an unsafe redirect target is rejected before it is fetched.
+     */
+    private function assertHostAllowedAndPickIp(string $host, string $url): ?string
     {
         $ips = $this->resolveHost($host);
 
         if ($ips === []) {
-            throw MediaFileException::fetchError($this->rawUrl, 'host "' . $host . '" could not be resolved.');
+            throw MediaFileException::fetchError($url, 'host "' . $host . '" could not be resolved.');
         }
 
         if (!$this->policy->allowPrivateNetworks) {
@@ -300,16 +343,6 @@ final class MediaFile
         }
 
         return $ips[0];
-    }
-
-    private function assertRedirectTargetAllowed(UriInterface $uri): void
-    {
-        $scheme = strtolower($uri->getScheme());
-        if ($scheme !== 'http' && $scheme !== 'https') {
-            throw MediaFileException::unsupportedScheme($scheme, (string) $uri);
-        }
-
-        $this->assertHostAllowedAndPickIp($uri->getHost());
     }
 
     /** @return list<string> resolved IPv4/IPv6 addresses, or the IP itself when `$host` is already one */

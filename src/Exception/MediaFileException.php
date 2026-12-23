@@ -67,6 +67,15 @@ final class MediaFileException extends MacroLLMException
         ));
     }
 
+    public static function curlExtensionRequired(): self
+    {
+        return new self(
+            'MediaFile cannot safely fetch a URL: pinning each redirect hop to its validated IP requires '
+            . 'ext-curl, which is not loaded. Install/enable ext-curl, or pass a MediaPolicy with '
+            . 'allowPrivateNetworks: true if you accept the risk.',
+        );
+    }
+
     public static function ambiguousBase64(): self
     {
         return new self('MediaFile input decodes as base64 but its MIME type could not be sniffed. Pass $mimeType explicitly.');

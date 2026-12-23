@@ -166,12 +166,21 @@ against the private/reserved ranges: `0.0.0.0/8`, `127.0.0.0/8`, `10.0.0.0/8`, `
 `100.64.0.0/10`, `::1`, `::`, `fc00::/7`, `fe80::/10`, and an IPv4-mapped IPv6 address
 (`::ffff:0:0/96`) whose mapped address is itself blocked. If **any** resolved address is
 blocked, the fetch is rejected with a `MediaFileException` naming the host and pointing at
-`allowPrivateNetworks`. The connection is pinned to the validated IP (`CURLOPT_RESOLVE`) to
-close a DNS-rebinding window between the check and the request, and **every redirect hop** is
-re-validated the same way via Guzzle's `allow_redirects.on_redirect` — a redirect to a private
-address, or to a non-http(s) scheme, aborts the fetch. Set `allowPrivateNetworks: true` to
-fetch from a local/private service on purpose (e.g. `http://127.0.0.1:8768/file.wav` against a
-local Ollama).
+`allowPrivateNetworks`. Redirects are followed manually (Guzzle's automatic redirect-following
+is disabled): **every hop** is resolved, validated, and pinned to its own validated IP
+(`CURLOPT_RESOLVE`, scoped to that one request) before it is fetched, so a redirect can never
+reuse a stale DNS pin from an earlier hop and a DNS-rebind between hops is closed. A redirect to
+a private address, a non-http(s) scheme, or a 4th hop aborts the fetch. Set
+`allowPrivateNetworks: true` to fetch from a local/private service on purpose (e.g.
+`http://127.0.0.1:8768/file.wav` against a local Ollama).
+
+**ext-curl is required for safe fetching.** Pinning only works over curl's `CURLOPT_RESOLVE`;
+when `allowPrivateNetworks` is `false` (the default), `MediaFile` always builds a `CurlHandler`
+for the production transport and throws a `MediaFileException` up front if `ext-curl` is not
+loaded, rather than silently fetching unpinned. There is no way to opt into an unpinned fetch
+other than `allowPrivateNetworks: true`. `MediaPolicy::withHttpHandlerFactory()` /
+`withDnsResolver()` are test-only seams for injecting a `MockHandler`; production code never
+needs them.
 
 **Local path reads (default: none).** `MediaFile::from(string)` only treats its argument as a
 file path when the resolved real path (symlinks followed) falls under one of
@@ -215,3 +224,11 @@ $llm->translate(TranslationRequest::from('/tmp/a.wav', toLanguage: 'fr'), provid
 The legacy `ContentPart::imageUrl()` / `ContentPart::imageBase64()` and
 `InternalMessage::userWithImage()` are unchanged and remain the simplest path for plain
 images.
+
+**Known limit: peak memory for chat audio.** Sending a `MediaFile` as chat `input_audio` holds
+several copies of the file in memory at once — the raw bytes, the base64 encoding, the JSON
+payload, and the outgoing request body — measured at roughly 4-5x the file's size (e.g. ~90-100
+MB peak for a 20 MB file). This is a pre-existing limit of the base64-over-JSON wire format, not
+something `MediaPolicy` controls; keep `maxBytes` low enough for your deployment's memory
+budget, or prefer a provider/transport that accepts the file as a URL or multipart upload
+instead of base64 when the file is large.

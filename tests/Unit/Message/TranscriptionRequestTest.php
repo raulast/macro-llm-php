@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MacroLLM\Tests\Unit\Message;
 
+use MacroLLM\Exception\MediaFileException;
 use MacroLLM\Message\MediaFile;
 use MacroLLM\Message\MediaPolicy;
 use MacroLLM\Message\TranscriptionRequest;
@@ -67,5 +68,41 @@ final class TranscriptionRequestTest extends TestCase
 
         $this->assertSame('', $request->filePath);
         $this->assertSame('AUDIO', $request->media()->bytes());
+    }
+
+    public function test_from_with_default_policy_rejects_a_readable_path_without_reading_it(): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'macro-llm-tr-');
+        $path = $tmp . '.wav';
+        rename($tmp, $path);
+        file_put_contents($path, 'SECRET');
+
+        try {
+            $this->expectException(MediaFileException::class);
+            $this->expectExceptionMessage('neither an http(s) URL');
+            TranscriptionRequest::from($path);
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_from_with_a_path_outside_the_policy_root_is_rejected(): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'macro-llm-tr-');
+        $path = $tmp . '.wav';
+        rename($tmp, $path);
+        file_put_contents($path, 'AUDIO');
+
+        $otherRoot = sys_get_temp_dir() . '/macro-llm-tr-other-' . uniqid('', true);
+        mkdir($otherRoot);
+        $policy = MediaPolicy::default()->withAllowedPathRoots([$otherRoot]);
+
+        try {
+            $this->expectException(MediaFileException::class);
+            TranscriptionRequest::from($path, policy: $policy);
+        } finally {
+            unlink($path);
+            rmdir($otherRoot);
+        }
     }
 }

@@ -22,6 +22,8 @@ final class MediaPolicy
         public readonly ?\Closure $httpHandlerFactory = null,
         /** @internal test seam, per-instance (not static); (string $host): list<string> resolved IPs */
         public readonly ?\Closure $dnsResolver = null,
+        /** @internal test seam, per-instance (not static); (): bool — whether ext-curl is available */
+        public readonly ?\Closure $curlProbe = null,
     ) {
     }
 
@@ -32,29 +34,35 @@ final class MediaPolicy
 
     public function withAllowPrivateNetworks(bool $allowPrivateNetworks): self
     {
-        return new self($allowPrivateNetworks, $this->allowedPathRoots, $this->maxBytes, $this->httpHandlerFactory, $this->dnsResolver);
+        return new self($allowPrivateNetworks, $this->allowedPathRoots, $this->maxBytes, $this->httpHandlerFactory, $this->dnsResolver, $this->curlProbe);
     }
 
     /** @param list<string> $allowedPathRoots */
     public function withAllowedPathRoots(array $allowedPathRoots): self
     {
-        return new self($this->allowPrivateNetworks, $allowedPathRoots, $this->maxBytes, $this->httpHandlerFactory, $this->dnsResolver);
+        return new self($this->allowPrivateNetworks, $allowedPathRoots, $this->maxBytes, $this->httpHandlerFactory, $this->dnsResolver, $this->curlProbe);
     }
 
     public function withMaxBytes(int $maxBytes): self
     {
-        return new self($this->allowPrivateNetworks, $this->allowedPathRoots, $maxBytes, $this->httpHandlerFactory, $this->dnsResolver);
+        return new self($this->allowPrivateNetworks, $this->allowedPathRoots, $maxBytes, $this->httpHandlerFactory, $this->dnsResolver, $this->curlProbe);
     }
 
     /** @internal test seam */
     public function withHttpHandlerFactory(?\Closure $httpHandlerFactory): self
     {
-        return new self($this->allowPrivateNetworks, $this->allowedPathRoots, $this->maxBytes, $httpHandlerFactory, $this->dnsResolver);
+        return new self($this->allowPrivateNetworks, $this->allowedPathRoots, $this->maxBytes, $httpHandlerFactory, $this->dnsResolver, $this->curlProbe);
     }
 
     /** @internal test seam */
     public function withDnsResolver(?\Closure $dnsResolver): self
     {
-        return new self($this->allowPrivateNetworks, $this->allowedPathRoots, $this->maxBytes, $this->httpHandlerFactory, $dnsResolver);
+        return new self($this->allowPrivateNetworks, $this->allowedPathRoots, $this->maxBytes, $this->httpHandlerFactory, $dnsResolver, $this->curlProbe);
+    }
+
+    /** @internal test seam: simulate whether ext-curl is loaded */
+    public function withCurlProbe(?\Closure $curlProbe): self
+    {
+        return new self($this->allowPrivateNetworks, $this->allowedPathRoots, $this->maxBytes, $this->httpHandlerFactory, $this->dnsResolver, $curlProbe);
     }
 }
