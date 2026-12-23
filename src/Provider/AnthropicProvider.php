@@ -269,9 +269,24 @@ class AnthropicProvider extends AbstractProvider
             return null;
         }
 
-        // message_delta event (contains stop_reason)
+        // message_start carries the input token count up front; output tokens are not known yet.
+        if (($data['type'] ?? '') === 'message_start') {
+            $inputTokens = $data['message']['usage']['input_tokens'] ?? null;
+            if ($inputTokens === null) {
+                return null;
+            }
+            return new StreamChunk(delta: '', index: $index, usage: new Usage(promptTokens: $inputTokens));
+        }
+
+        // message_delta event (contains stop_reason and, finally, output_tokens)
         if (($data['type'] ?? '') === 'message_delta') {
-            return new StreamChunk(delta: '', index: $index, finished: true);
+            $outputTokens = $data['usage']['output_tokens'] ?? null;
+            return new StreamChunk(
+                delta: '',
+                index: $index,
+                finished: true,
+                usage: $outputTokens === null ? null : new Usage(completionTokens: $outputTokens),
+            );
         }
 
         return null;

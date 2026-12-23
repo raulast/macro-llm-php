@@ -249,11 +249,21 @@ final class GeminiProvider extends AbstractProvider implements
             $finished = true;
         }
 
+        $usage = null;
+        if (isset($data['usageMetadata'])) {
+            $usage = new Usage(
+                promptTokens: $data['usageMetadata']['promptTokenCount'] ?? 0,
+                completionTokens: $data['usageMetadata']['candidatesTokenCount'] ?? 0,
+                totalTokens: $data['usageMetadata']['totalTokenCount'] ?? 0,
+            );
+        }
+
         return new StreamChunk(
             delta: $text,
             index: $index,
             finished: $finished,
             toolCallDeltas: $toolCallDelta === null ? [] : [$toolCallDelta],
+            usage: $usage,
         );
     }
 

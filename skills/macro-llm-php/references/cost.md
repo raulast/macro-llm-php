@@ -37,9 +37,19 @@ over the threshold:
 - `ollama` and `llamacpp` always cost `0` (a real `Cost`, not `null`) — they never go over the wire
   to a priced API.
 - A provider/model this table does not know returns `null`, never a guessed number.
-- A response with zero prompt AND zero completion tokens is treated as "no usage reported" (e.g. the
-  streaming path, which assembles a response without a real `Usage`) and also returns `null`, rather
-  than a misleading `$0`.
+- A response with zero prompt AND zero completion tokens is treated as "no usage reported" and also
+  returns `null`, rather than a misleading `$0`.
+
+## Streaming
+
+Streaming carries real `Usage` too: every provider attaches it to whichever SSE event reports it
+(OpenAI-compatible's final chunk, via `stream_options.include_usage`; Anthropic's `message_start`
+for input tokens and `message_delta` for output tokens; Gemini's `usageMetadata` on each chunk, last
+one wins; Cohere's `message-end`). `MacroLLM::stream()` keeps the last non-zero value per side across
+the whole stream, so a provider that splits input/output across two events still ends up with both.
+The final `InternalResponse` yielded on the `finished` chunk has that `Usage` and `Cost`, same as a
+non-streamed `chat()` call — including in `Agent::stream()`, so `Agent::lastRunCost()` is non-null
+for a streamed run exactly when it would be for `run()`.
 
 ## The cached-input caveat
 

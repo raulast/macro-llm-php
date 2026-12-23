@@ -218,7 +218,10 @@ final class CohereProvider extends AbstractProvider implements
 
     public function parseStreamEvent(string $rawEvent, int $index): ?StreamChunk
     {
-        // Cohere SSE events have no "data: " prefix — the line is the raw JSON
+        // Cohere's own SSE wire format has no "data: " prefix, but MacroLLM::stream() only recognizes lines
+        // starting with it and passes the line through unmodified otherwise — strip it here if present so a
+        // real "data: {...}" event (and this provider's own tests passing the bare JSON) both parse.
+        $rawEvent = str_starts_with($rawEvent, 'data: ') ? substr($rawEvent, 6) : $rawEvent;
         $data = json_decode($rawEvent, true);
         if ($data === null) {
             return null;
@@ -246,7 +249,16 @@ final class CohereProvider extends AbstractProvider implements
         }
 
         if ($type === 'message-end') {
-            return new StreamChunk(delta: '', index: $index, finished: true);
+            $usage = null;
+            $b = $data['delta']['usage']['billed_units'] ?? null;
+            if ($b !== null) {
+                $usage = new Usage(
+                    promptTokens: $b['input_tokens'] ?? 0,
+                    completionTokens: $b['output_tokens'] ?? 0,
+                    totalTokens: ($b['input_tokens'] ?? 0) + ($b['output_tokens'] ?? 0),
+                );
+            }
+            return new StreamChunk(delta: '', index: $index, finished: true, usage: $usage);
         }
 
         return null;

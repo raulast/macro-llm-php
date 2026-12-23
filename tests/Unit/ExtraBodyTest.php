@@ -194,6 +194,28 @@ final class ExtraBodyTest extends TestCase
         $this->assertCount(0, $history);
     }
 
+    /** S5/T5b — the package now builds `stream_options` on every streamed OpenAI-compatible request; naming it
+     *  in extra_body must still conflict, same as any other field the package builds. */
+    public function test_extra_body_naming_stream_options_still_conflicts_on_a_stream(): void
+    {
+        $history = [];
+        $llm = $this->makeLLM(
+            ['extra_body' => ['stream_options' => ['include_usage' => false]]],
+            [],
+            $history,
+        );
+
+        try {
+            iterator_to_array($llm->stream($this->request()));
+            $this->fail('expected ExtraBodyConflictException');
+        } catch (ExtraBodyConflictException $e) {
+            $this->assertSame('ollama', $e->providerName);
+            $this->assertSame('stream_options', $e->field);
+        }
+
+        $this->assertCount(0, $history);
+    }
+
     public function test_reasoning_effort_twice_is_a_conflict(): void
     {
         $history = [];

@@ -52,6 +52,9 @@ class OpenAICompatibleProvider extends AbstractProvider
 
         if ($request->stream) {
             $payload['stream'] = true;
+            if ($this->requestStreamUsage()) {
+                $payload['stream_options'] = ['include_usage' => true];
+            }
         }
 
         if (count($request->tools) > 0) {
@@ -136,6 +139,15 @@ class OpenAICompatibleProvider extends AbstractProvider
         ];
     }
 
+    /**
+     * Whether to request usage on the final stream chunk via `stream_options.include_usage`.
+     * Override to false for an OpenAI-compatible server known to reject the field.
+     */
+    protected function requestStreamUsage(): bool
+    {
+        return true;
+    }
+
     public function toResponse(array $providerResponse): InternalResponse
     {
         $choice = $providerResponse['choices'][0] ?? [];
@@ -202,6 +214,15 @@ class OpenAICompatibleProvider extends AbstractProvider
         $delta = $data['choices'][0]['delta']['content'] ?? '';
         $finishReason = $data['choices'][0]['finish_reason'] ?? null;
 
+        $usage = null;
+        if (isset($data['usage'])) {
+            $usage = new Usage(
+                promptTokens: $data['usage']['prompt_tokens'] ?? 0,
+                completionTokens: $data['usage']['completion_tokens'] ?? 0,
+                totalTokens: $data['usage']['total_tokens'] ?? 0,
+            );
+        }
+
         $toolFragments = $data['choices'][0]['delta']['tool_calls'] ?? null;
         if (is_array($toolFragments) && $toolFragments !== []) {
             // One event can carry several fragments (Ollama sends parallel tool calls whole, in one event): every one
@@ -223,6 +244,7 @@ class OpenAICompatibleProvider extends AbstractProvider
                 index: $index,
                 finished: $finishReason !== null,
                 toolCallDeltas: $toolCallDeltas,
+                usage: $usage,
             );
         }
 
@@ -230,6 +252,7 @@ class OpenAICompatibleProvider extends AbstractProvider
             delta: $delta,
             index: $index,
             finished: $finishReason !== null,
+            usage: $usage,
         );
     }
 

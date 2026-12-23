@@ -18,5 +18,7 @@ final class StreamChunk
          * @var ToolCallDelta[]
          */
         public readonly array $toolCallDeltas = [],
+        /** Usage reported by this event, when the provider attaches it to a stream chunk. Last non-null wins. */
+        public readonly ?Usage $usage = null,
     ) {}
 }

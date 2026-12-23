@@ -68,12 +68,13 @@ final class AgentStreamTest extends TestCase
         $stack = HandlerStack::create(new MockHandler($guzzleQueue));
         $stack->push(\GuzzleHttp\Middleware::history($this->history));
 
-        $config = new Config(defaultProvider: 'openai');
         $providerConfig = new ProviderConfig(
             apiKey: 'test-key',
             defaultModel: 'gpt-4o',
             baseUrl: 'http://fake-openai.test',
         );
+        // Config needs its own copy so CostCalculator (which reads the model via Config::provider()) can find it.
+        $config = new Config(providers: ['openai' => $providerConfig], defaultProvider: 'openai');
         $providers = new ProviderRegistry();
         $providers->register(new OpenAIProvider($providerConfig));
 
@@ -229,6 +230,42 @@ final class AgentStreamTest extends TestCase
         foreach ($agent->stream('Run forever') as $chunk) {
             // drain
         }
+    }
+
+    /** S5/T5b — closes the T5 not-done note: a streamed agent run now has a non-null cost. */
+    public function test_run_cost_is_nonnull_after_two_streamed_turns(): void
+    {
+        $toolDef = new ToolDefinition(
+            name: 'get_weather',
+            description: 'Get weather',
+            parameters: ['type' => 'object', 'properties' => ['city' => ['type' => 'string']], 'required' => ['city']],
+            callable: fn (array $args): string => 'sunny',
+        );
+
+        $firstTurn = implode("\n\n", [
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"tc_1","function":{"name":"get_weather","arguments":"{\"city\":\"Bogota\"}"}}]}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}',
+            'data: [DONE]',
+        ]) . "\n\n";
+
+        $secondTurn = implode("\n\n", [
+            'data: {"choices":[{"delta":{"content":"It is sunny."},"finish_reason":null}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":4,"total_tokens":24}}',
+            'data: [DONE]',
+        ]) . "\n\n";
+
+        $llmStream = $this->makeLLM([
+            $this->sseResponse($firstTurn),
+            $this->sseResponse($secondTurn),
+        ]);
+
+        $agent = $llmStream->agent(new AgentConfig(provider: 'openai', tools: [$toolDef]));
+        $this->collect($agent->stream('What is the weather in Bogota?'));
+
+        $cost = $agent->lastRunCost();
+        $this->assertNotNull($cost);
+        // gpt-4o 2.50/10 per 1M: turn1 (12*2.50+3*10)/1e6 = 0.00006; turn2 (20*2.50+4*10)/1e6 = 0.00009
+        $this->assertEqualsWithDelta(0.00015, $cost->total, 1e-9);
     }
 
     public function test_approval_denial_without_approver_throws_same_exception_as_run(): void

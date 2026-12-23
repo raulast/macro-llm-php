@@ -274,6 +274,12 @@ final class MacroLLM
         $finished = false;
         // One accumulator per stream, never held on the provider instance: see StreamAccumulator's docblock.
         $toolCalls = new \MacroLLM\Message\StreamAccumulator();
+        // Usage arrives on whichever event a provider attaches it to: OpenAI-compatible puts the whole thing on
+        // one final chunk, Anthropic splits input (message_start) from output (message_delta). Each non-zero side
+        // is kept independently so a later partial event never erases an earlier one.
+        $usagePromptTokens = 0;
+        $usageCompletionTokens = 0;
+        $sawUsage = false;
 
         // Parse SSE events from the response body
         $lines = explode("\n", $body);
@@ -298,7 +304,22 @@ final class MacroLLM
                 foreach ($chunk?->toolCallDeltas ?? [] as $tc) {
                     $toolCalls->fragment($tc->index, $tc->id, $tc->name, $tc->argumentsDelta);
                 }
+                if ($chunk?->usage !== null) {
+                    $sawUsage = true;
+                    if ($chunk->usage->promptTokens !== 0) {
+                        $usagePromptTokens = $chunk->usage->promptTokens;
+                    }
+                    if ($chunk->usage->completionTokens !== 0) {
+                        $usageCompletionTokens = $chunk->usage->completionTokens;
+                    }
+                }
                 if ($chunk !== null) {
+                    // Once finish_reason has already arrived, a provider may still send one more line carrying
+                    // only usage (e.g. Ollama's trailing OpenAI-style chunk with empty `choices`): its usage was
+                    // captured above, but it must not emit more text or toggle finish state a second time.
+                    if ($finished) {
+                        continue;
+                    }
                     if ($chunk->finished) {
                         // Accumulate the delta from the finish chunk before stopping.
                         // Some providers (e.g. Ollama) include the final content delta
@@ -308,7 +329,7 @@ final class MacroLLM
                             $chunks[] = $chunk;
                         }
                         $finished = true;
-                        break;
+                        continue;
                     }
                     $chunks[] = $chunk;
                     yield $chunk;
@@ -325,7 +346,9 @@ final class MacroLLM
                 content: $fullContent !== '' ? $fullContent : null,
                 finishReason: $toolCalls->hasToolCalls() ? FinishReason::ToolCalls : FinishReason::Stop,
                 toolCalls: $toolCalls->toolCalls(),
-                usage: new Usage(),
+                usage: $sawUsage
+                    ? new Usage($usagePromptTokens, $usageCompletionTokens, $usagePromptTokens + $usageCompletionTokens)
+                    : new Usage(),
             ))->withProviderName($answeredBy);
             $cost = $this->costCalculator->forResponse($answeredBy, $streamModel, $finalResponse->usage);
             $finalResponse = $finalResponse->withCost($cost);
