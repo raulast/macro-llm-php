@@ -10,6 +10,7 @@ use MacroLLM\MacroLLM;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\InternalResponse;
+use MacroLLM\Message\StreamChunk;
 use MacroLLM\Approval\PendingApproval;
 use MacroLLM\Exception\SchemaValidationException;
 use MacroLLM\Exception\ToolApprovalRequiredException;
@@ -52,10 +53,7 @@ final class Agent
 
             $response = $this->llm->chat($request, $providerName);
 
-            // Append assistant message to memory
-            $this->config->memory->append(
-                InternalMessage::assistant($response->content, $response->toolCalls)
-            );
+            $this->recordAssistantResponse($response);
 
             if (!$response->hasToolCalls()) {
                 $this->fireStep(new AgentStep(
@@ -67,84 +65,166 @@ final class Agent
                 return $response;
             }
 
-            $this->fireStep(new AgentStep(
-                type: AgentStepType::LlmResponse,
-                iteration: $stepIteration,
-                response: $response,
-            ));
+            $request = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations);
+        } while (true);
+    }
 
-            if (++$iterations >= $this->config->maxIterations) {
-                throw new MaxToolIterationsException($iterations, $response);
-            }
+    /**
+     * Same tool-call loop as {@see run()}, but each model turn is streamed: text deltas and tool-call fragments are
+     * yielded as they arrive. When a turn ends with tool calls, they are executed exactly as `run()` executes them
+     * and the next turn is streamed; when a turn ends without tool calls, the final chunk yielded carries the same
+     * {@see InternalResponse} `run()` would have returned for the same provider responses.
+     *
+     * Every chunk this method yields EXCEPT THE LAST has `finished: false` even though it is the end of an
+     * intermediate turn — only the caller's final chunk marks the end of the whole agent run. A caller that needs to
+     * tell turns apart can do so via `onStep` (a `LlmResponse` step fires at the end of each turn that had tool
+     * calls).
+     *
+     * @return \Generator<int, StreamChunk>
+     */
+    public function stream(string|InternalRequest $input): \Generator
+    {
+        $providerName = $this->resolveProvider();
+        $toolMap = $this->resolveToolMap();
+        $request = $this->buildInitialRequest($input, array_values($toolMap));
+        $iterations = 0;
+        $stepIteration = 0;
 
-            // Append assistant message (with tool calls) to request first
-            $request = $request->appended(
-                InternalMessage::assistant($response->content, $response->toolCalls)
-            );
+        do {
+            $stepIteration++;
 
-            // Execute each tool call using the scoped tool map, not the global registry.
-            // If the model requests a tool that was not offered to this agent, produce
-            // an error result and continue — the model can self-correct on the next turn.
-            foreach ($response->toolCalls as $toolCall) {
-                $this->fireStep(new AgentStep(
-                    type: AgentStepType::ToolCall,
-                    iteration: $stepIteration,
-                    toolCall: $toolCall,
-                ));
-
-                if (!isset($toolMap[$toolCall->name])) {
-                    // Defense-in-depth: tool was not offered to this agent.
-                    // Return a descriptive error so the model can recover.
-                    $toolResult = ToolResult::error(
-                        $toolCall->id,
-                        $toolCall->name,
-                        "Tool '{$toolCall->name}' is not available to this agent.",
-                    );
-                } else {
-                    $definition = $toolMap[$toolCall->name];
-
-                    // Asked OUTSIDE the try below, and that placement is load-bearing: the generic `catch
-                    // (\Throwable)` would swallow the approval requirement, turning "a human must decide" into "the
-                    // tool errored" and letting the loop continue as though nothing needed deciding.
-                    $denial = $this->approvalFor($toolCall, $definition, $request);
-
-                    if ($denial !== null) {
-                        $toolResult = $denial;
-                    } else {
-                        try {
-                            // The schema a tool declares is enforced BEFORE its callable runs. A schema the package
-                            // accepts and never checks is worse than no schema at all: it looks like a contract while
-                            // enforcing nothing, and a model can then hand a tool arguments the tool never asked for.
-                            (new SchemaValidator())->validate($toolCall->arguments, $definition->parameters);
-
-                            $result = ($definition->callable)($toolCall->arguments);
-                            $toolResult = ToolResult::ok($toolCall->id, $toolCall->name, $result);
-                        } catch (SchemaValidationException $e) {
-                            // Not a crash: the loop exists so the model can correct itself, and the message carries the
-                            // failing path for exactly that reason.
-                            $toolResult = ToolResult::error(
-                                $toolCall->id,
-                                $toolCall->name,
-                                'Invalid arguments: ' . $e->getMessage(),
-                            );
-                        } catch (\Throwable $e) {
-                            $toolResult = ToolResult::error($toolCall->id, $toolCall->name, $e->getMessage());
-                        }
-                    }
+            $response = null;
+            foreach ($this->llm->stream($request, $providerName) as $chunk) {
+                if ($chunk->finished) {
+                    $response = $chunk->response;
+                    break;
                 }
 
+                yield $chunk;
+            }
+
+            $this->recordAssistantResponse($response);
+
+            if (!$response->hasToolCalls()) {
                 $this->fireStep(new AgentStep(
-                    type: AgentStepType::ToolResult,
+                    type: AgentStepType::FinalResponse,
                     iteration: $stepIteration,
-                    toolCall: $toolCall,
-                    toolResult: $toolResult,
+                    response: $response,
                 ));
 
-                $toolMessage = InternalMessage::tool($toolResult);
-                $this->config->memory->append($toolMessage);
-                $request = $request->appended($toolMessage);
+                yield new StreamChunk(delta: '', index: 0, finished: true, response: $response);
+
+                return;
             }
+
+            $request = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations);
         } while (true);
+    }
+
+    /**
+     * Appends the assistant's message (content + any tool calls) to memory. Shared by `run()` and `stream()` so
+     * memory sees the exact same message regardless of how the turn was produced.
+     */
+    private function recordAssistantResponse(InternalResponse $response): void
+    {
+        $this->config->memory->append(
+            InternalMessage::assistant($response->content, $response->toolCalls)
+        );
+    }
+
+    /**
+     * Fires the LlmResponse step, enforces maxIterations, executes every tool call the response carries, and
+     * returns the request with the assistant and tool messages appended — the SAME bookkeeping `run()` always did,
+     * now shared with `stream()` so neither path can drift from the other.
+     *
+     * @param array<string, ToolDefinition> $toolMap
+     */
+    private function runToolTurn(
+        InternalResponse $response,
+        int $stepIteration,
+        InternalRequest $request,
+        array $toolMap,
+        int &$iterations,
+    ): InternalRequest {
+        $this->fireStep(new AgentStep(
+            type: AgentStepType::LlmResponse,
+            iteration: $stepIteration,
+            response: $response,
+        ));
+
+        if (++$iterations >= $this->config->maxIterations) {
+            throw new MaxToolIterationsException($iterations, $response);
+        }
+
+        // Append assistant message (with tool calls) to request first
+        $request = $request->appended(
+            InternalMessage::assistant($response->content, $response->toolCalls)
+        );
+
+        // Execute each tool call using the scoped tool map, not the global registry.
+        // If the model requests a tool that was not offered to this agent, produce
+        // an error result and continue — the model can self-correct on the next turn.
+        foreach ($response->toolCalls as $toolCall) {
+            $this->fireStep(new AgentStep(
+                type: AgentStepType::ToolCall,
+                iteration: $stepIteration,
+                toolCall: $toolCall,
+            ));
+
+            if (!isset($toolMap[$toolCall->name])) {
+                // Defense-in-depth: tool was not offered to this agent.
+                // Return a descriptive error so the model can recover.
+                $toolResult = ToolResult::error(
+                    $toolCall->id,
+                    $toolCall->name,
+                    "Tool '{$toolCall->name}' is not available to this agent.",
+                );
+            } else {
+                $definition = $toolMap[$toolCall->name];
+
+                // Asked OUTSIDE the try below, and that placement is load-bearing: the generic `catch
+                // (\Throwable)` would swallow the approval requirement, turning "a human must decide" into "the
+                // tool errored" and letting the loop continue as though nothing needed deciding.
+                $denial = $this->approvalFor($toolCall, $definition, $request);
+
+                if ($denial !== null) {
+                    $toolResult = $denial;
+                } else {
+                    try {
+                        // The schema a tool declares is enforced BEFORE its callable runs. A schema the package
+                        // accepts and never checks is worse than no schema at all: it looks like a contract while
+                        // enforcing nothing, and a model can then hand a tool arguments the tool never asked for.
+                        (new SchemaValidator())->validate($toolCall->arguments, $definition->parameters);
+
+                        $result = ($definition->callable)($toolCall->arguments);
+                        $toolResult = ToolResult::ok($toolCall->id, $toolCall->name, $result);
+                    } catch (SchemaValidationException $e) {
+                        // Not a crash: the loop exists so the model can correct itself, and the message carries the
+                        // failing path for exactly that reason.
+                        $toolResult = ToolResult::error(
+                            $toolCall->id,
+                            $toolCall->name,
+                            'Invalid arguments: ' . $e->getMessage(),
+                        );
+                    } catch (\Throwable $e) {
+                        $toolResult = ToolResult::error($toolCall->id, $toolCall->name, $e->getMessage());
+                    }
+                }
+            }
+
+            $this->fireStep(new AgentStep(
+                type: AgentStepType::ToolResult,
+                iteration: $stepIteration,
+                toolCall: $toolCall,
+                toolResult: $toolResult,
+            ));
+
+            $toolMessage = InternalMessage::tool($toolResult);
+            $this->config->memory->append($toolMessage);
+            $request = $request->appended($toolMessage);
+        }
+
+        return $request;
     }
 
     /**

@@ -215,6 +215,34 @@ $orchestrator->addConditionalAgent(
 $result = $orchestrator->dispatch('How do PHP fibers work?');
 ```
 
+### Recipe 11.8: Streaming an Agent with Tools
+
+`Agent::stream()` runs the same tool-call loop as `Agent::run()`, but streams each model turn as it arrives. Text deltas and tool-call fragments are yielded live; when a turn ends with tool calls, they are executed (schema validation, approval, `onStep`, memory — identical to `run()`) and the next turn streams; the chunk with `finished: true` always carries the final `InternalResponse` — the same one `run()` would have returned.
+
+Only the LAST yielded chunk has `finished: true`. Intermediate turns do not mark `finished` even though their own stream ended — use `onStep` (an `AgentStepType::LlmResponse` step fires at the end of each turn that had tool calls) to tell turns apart if needed.
+
+```php
+$agent = $llm->agent(new AgentConfig(
+    provider: 'openai',
+    tools: [$weatherTool],
+));
+
+foreach ($agent->stream('What is the weather in Bogota?') as $chunk) {
+    if ($chunk->toolCallDeltas !== []) {
+        // tool-call fragments arriving for the current turn
+        continue;
+    }
+
+    if ($chunk->finished) {
+        // the agent run is over — $chunk->response is the same InternalResponse run() returns
+        echo "\nFinal: {$chunk->response->content}\n";
+        break;
+    }
+
+    echo $chunk->delta; // text delta, printed live
+}
+```
+
 ## See also
 
 - `recipes-basic.md` — standalone setup, provider swapping, streaming, and tool calling.
