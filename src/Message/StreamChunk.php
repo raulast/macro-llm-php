@@ -20,5 +20,13 @@ final class StreamChunk
         public readonly array $toolCallDeltas = [],
         /** Usage reported by this event, when the provider attaches it to a stream chunk. Last non-null wins. */
         public readonly ?Usage $usage = null,
+        /**
+         * Tool results executed for the turn that just ended, in execution order. Carried by a non-finished
+         * chunk {@see Agent::stream()} yields right after running a turn's tools, so a frontend-protocol consumer
+         * can emit tool-output-available without Agent::stream() otherwise exposing tool execution at all.
+         *
+         * @var \MacroLLM\Tool\ToolResult[]
+         */
+        public readonly array $toolResults = [],
     ) {}
 }

@@ -92,6 +92,8 @@ other container: bind the client in your container and inject it — no Laravel 
 | `PriceTable` | `MacroLLM\Pricing\PriceTable` | Looks up the `ModelPrice` effective for a provider/model at a given moment; `defaults()`, `withOverrides()`, `withPrice()` |
 | `DefaultPrices` | `MacroLLM\Pricing\DefaultPrices` | The embedded price data, its `AS_OF` date and source URLs |
 | `CostCalculator` | `MacroLLM\Pricing\CostCalculator` | Turns a response's `Usage` into a `Cost`; local providers cost 0, unknown models return null |
+| `UiMessageStream` | `MacroLLM\Frontend\UiMessageStream` | Converts `MacroLLM::stream()`/`Agent::stream()` chunks into the Vercel AI SDK UI message stream protocol; `fromStream()`, `fromAgent()`, `toResponse()`, `emit()` |
+| `GeneratorStream` | `MacroLLM\Frontend\GeneratorStream` | Lazy, non-seekable PSR-7 `StreamInterface` backed by a generator; the body `UiMessageStream::toResponse()` returns |
 
 ## When to use which reference
 
@@ -113,6 +115,7 @@ other container: bind the client in your container and inject it — no Laravel 
 | `invariants.md` | Non-negotiable package behavior and contracts you must not break when extending or debugging. |
 | `observability.md` | PSR-3 logging and the `ObserverInterface` events: the event table, correlation, the never-break guarantee, and PSR-3/callback examples. |
 | `cost.md` | Pricing a request: the embedded price table and its `AS_OF` date, tier rules, local-provider/unknown-model handling, the cached-input caveat, config overrides, and `Agent::lastRunCost()`. |
+| `frontend-streaming.md` | Streaming to a browser: the Vercel AI SDK UI message stream protocol, `UiMessageStream`, the PSR-7 response and its lazy body, the plain-PHP `emit()` helper, and the error-text safety note. |
 
 ## Inline recipes
 

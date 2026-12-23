@@ -82,7 +82,7 @@ final class Agent
                 return $response;
             }
 
-            $request = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations);
+            [$request, ] = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations);
         } while (true);
     }
 
@@ -165,7 +165,12 @@ final class Agent
                 return;
             }
 
-            $request = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations);
+            [$request, $toolResults] = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations);
+
+            // Agent::stream() otherwise never exposes that tools ran at all: this sentinel chunk is how a
+            // frontend-protocol consumer (e.g. MacroLLM\Frontend\UiMessageStream) learns the turn's tool calls
+            // finished and what they returned, without this method itself knowing about any protocol.
+            yield new StreamChunk(delta: '', index: 0, finished: false, response: $response, toolResults: $toolResults);
         } while (true);
     }
 
@@ -193,13 +198,17 @@ final class Agent
      *
      * @param array<string, ToolDefinition> $toolMap
      */
+    /**
+     * @param array<string, ToolDefinition> $toolMap
+     * @return array{InternalRequest, ToolResult[]}
+     */
     private function runToolTurn(
         InternalResponse $response,
         int $stepIteration,
         InternalRequest $request,
         array $toolMap,
         int &$iterations,
-    ): InternalRequest {
+    ): array {
         $this->fireStep(new AgentStep(
             type: AgentStepType::LlmResponse,
             iteration: $stepIteration,
@@ -218,6 +227,7 @@ final class Agent
         // Execute each tool call using the scoped tool map, not the global registry.
         // If the model requests a tool that was not offered to this agent, produce
         // an error result and continue — the model can self-correct on the next turn.
+        $toolResults = [];
         foreach ($response->toolCalls as $toolCall) {
             $this->fireStep(new AgentStep(
                 type: AgentStepType::ToolCall,
@@ -289,9 +299,10 @@ final class Agent
             $toolMessage = InternalMessage::tool($toolResult);
             $this->config->memory->append($toolMessage);
             $request = $request->appended($toolMessage);
+            $toolResults[] = $toolResult;
         }
 
-        return $request;
+        return [$request, $toolResults];
     }
 
     /**
