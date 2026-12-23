@@ -69,8 +69,8 @@ They are documented here so the full surface is discoverable from one place.
 | `ImageResponse` | `MacroLLM\Message` | Generated images (base64) with a `first()` helper |
 | `AudioRequest` | `MacroLLM\Message` | Text-to-speech input: text, voice, instructions, format, model |
 | `AudioResponse` | `MacroLLM\Message` | Raw binary audio plus format, with `store(string $path)` |
-| `TranscriptionRequest` | `MacroLLM\Message` | Speech-to-text input: file path, optional language and model |
-| `TranslationRequest` | `MacroLLM\Message` | Speech translation input: file path, optional target language, source language hint, and model |
+| `TranscriptionRequest` | `MacroLLM\Message` | Speech-to-text input: file path (or `::from(MediaFile\|string)`), optional language and model |
+| `TranslationRequest` | `MacroLLM\Message` | Speech translation input: file path (or `::from(MediaFile\|string)`), optional target language, source language hint, and model |
 | `TranscriptionResponse` | `MacroLLM\Message` | Transcribed text plus optional diarization segments |
 | `RerankingRequest` | `MacroLLM\Message` | Query plus candidate documents, optional limit and model |
 | `RerankingResponse` | `MacroLLM\Message` | Ranked results with a `first()` helper |
@@ -139,6 +139,20 @@ whatever each provider needs on the wire:
 Used in chat via `ContentPart::image(MediaFile|string $file)` and
 `ContentPart::audio(MediaFile|string $file)` (a string argument is passed through
 `MediaFile::from()`).
+
+`TranscriptionRequest::from(MediaFile|string $file, ?string $language = null, ?string $model = null)`
+and `TranslationRequest::from(MediaFile|string $file, ?string $toLanguage = null, ?string $language = null, ?string $model = null)`
+accept the same unified input as chat; a string goes through `MediaFile::from()`. The old
+constructors (`new TranscriptionRequest($path, ...)`, `new TranslationRequest($path, ...)`)
+still work unchanged. `$request->filePath` stays populated for a path-based `MediaFile` and is
+`''` for base64/URL input; `$request->media()` always returns the `MediaFile` to transcribe or
+translate, regardless of how the request was built:
+
+```php
+$llm->transcribe(TranscriptionRequest::from('https://x/a.wav', model: 'lfm3-omni:latest'), provider: 'ollama');
+$llm->transcribe(TranscriptionRequest::from(MediaFile::fromBase64($b64, 'audio/wav')), provider: 'ollama');
+$llm->translate(TranslationRequest::from('/tmp/a.wav', toLanguage: 'fr'), provider: 'ollama');
+```
 
 **Transport matrix** (odd/tasks/ollama-local-support.md S9/L12):
 

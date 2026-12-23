@@ -1,0 +1,67 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MacroLLM\Tests\Unit\Message;
+
+use MacroLLM\Message\MediaFile;
+use MacroLLM\Message\TranslationRequest;
+use MacroLLM\Tests\TestCase;
+
+final class TranslationRequestTest extends TestCase
+{
+    public function test_old_constructor_still_works_and_media_builds_from_file_path(): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'macro-llm-tl-');
+        $path = $tmp . '.wav';
+        rename($tmp, $path);
+        file_put_contents($path, 'AUDIO');
+
+        try {
+            $request = new TranslationRequest($path, toLanguage: 'fr');
+
+            $this->assertSame($path, $request->filePath);
+            $this->assertSame('fr', $request->toLanguage);
+            $this->assertSame('AUDIO', $request->media()->bytes());
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_from_with_a_path_keeps_file_path_populated(): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'macro-llm-tl-');
+        $path = $tmp . '.wav';
+        rename($tmp, $path);
+        file_put_contents($path, 'AUDIO');
+
+        try {
+            $request = TranslationRequest::from($path, toLanguage: 'fr');
+
+            $this->assertSame($path, $request->filePath);
+            $this->assertSame('fr', $request->toLanguage);
+            $this->assertSame('AUDIO', $request->media()->bytes());
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_from_with_a_media_file_leaves_file_path_empty(): void
+    {
+        $media   = MediaFile::fromBase64(base64_encode('AUDIO'), 'audio/wav');
+        $request = TranslationRequest::from($media, toLanguage: 'de');
+
+        $this->assertSame('', $request->filePath);
+        $this->assertSame('de', $request->toLanguage);
+        $this->assertSame('AUDIO', $request->media()->bytes());
+    }
+
+    public function test_from_with_a_data_uri_is_decoded(): void
+    {
+        $b64     = base64_encode('AUDIO');
+        $request = TranslationRequest::from('data:audio/wav;base64,' . $b64);
+
+        $this->assertSame('', $request->filePath);
+        $this->assertSame('AUDIO', $request->media()->bytes());
+    }
+}

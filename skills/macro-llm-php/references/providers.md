@@ -102,6 +102,13 @@ Non-chat capabilities are implemented by dedicated classes, because chat provide
 - TTS: `POST /v1/audio/speech`, JSON `model`/`input`/optional `voice`/`response_format`. `model` falls back to `defaultModel`, never `tts-1`. `voice` is only sent when the request sets one — Ollama 400s on OpenAI's default `alloy`; phonon voices include Alba, Aldo, Alicia, Azucena, Borja, Candela, Celia, Danae, Guillermo, Iker, Izan, Jimena, Lalo, Leonel, Lucía-Sol, Marcos, Nerea, Nico, Noa, Nuno, Rebeca, Regina, Ulises, Ximena, Yael, or `default`.
 - Only `wav` and `pcm` are supported `AudioRequest` formats; omitting `format` reports `wav`. Any other format (`mp3`, `opus`, `aac`, `flac`, ...) throws `UnsupportedAudioFormatException` before any request is sent — see `exceptions.md`.
 - Speech translation: `OllamaProvider` also implements `TranslationProviderInterface`: `$llm->translate(new TranslationRequest('/path.wav', toLanguage: 'fr', model: 'lfm3-omni:latest'), provider: 'ollama')->text`. `POST /v1/audio/translations`, multipart `model`/`file`/optional `language`/optional `to_language`. Measured live (L10): Ollama translates to any `to_language` (en/fr/pt/de verified), defaulting to English when omitted; `to_language` is rejected with HTTP 400 on `/v1/audio/transcriptions`.
+- Both `transcribe()` and `translate()` accept the unified `MediaFile` input via `TranscriptionRequest::from()`/`TranslationRequest::from()` (path, base64, or http(s) URL, auto-detected) — Ollama's audio endpoints only accept multipart, so a base64/URL `MediaFile` is resolved to bytes (a URL is fetched once and cached) and sent as the `file` part with its `filename()`/`mimeType()`; a path still streams via a reopened file handle on every attempt:
+
+  ```php
+  $llm->transcribe(TranscriptionRequest::from('https://x/a.wav', model: 'lfm3-omni:latest'), provider: 'ollama');
+  $llm->transcribe(TranscriptionRequest::from(MediaFile::fromBase64($b64, 'audio/wav')), provider: 'ollama');
+  $llm->translate(TranslationRequest::from('/tmp/a.wav', toLanguage: 'fr'), provider: 'ollama');
+  ```
 
 ## Failover
 

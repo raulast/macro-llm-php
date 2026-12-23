@@ -144,7 +144,7 @@ final class OllamaProvider extends OpenAICompatibleProvider implements AudioProv
     {
         $multipart = [
             ['name' => 'model', 'contents' => $request->model ?? $this->config->defaultModel],
-            ['name' => 'file', 'contents' => fn () => fopen($request->filePath, 'r'), 'filename' => basename($request->filePath)],
+            self::filePart($request->filePath, $request->media(...)),
         ];
         if ($request->language !== null) {
             $multipart[] = ['name' => 'language', 'contents' => $request->language];
@@ -164,7 +164,7 @@ final class OllamaProvider extends OpenAICompatibleProvider implements AudioProv
     {
         $multipart = [
             ['name' => 'model', 'contents' => $request->model ?? $this->config->defaultModel],
-            ['name' => 'file', 'contents' => fn () => fopen($request->filePath, 'r'), 'filename' => basename($request->filePath)],
+            self::filePart($request->filePath, $request->media(...)),
         ];
         if ($request->language !== null) {
             $multipart[] = ['name' => 'language', 'contents' => $request->language];
@@ -177,6 +177,27 @@ final class OllamaProvider extends OpenAICompatibleProvider implements AudioProv
             ->postMultipart('audio/translations', $multipart);
 
         return new TranscriptionResponse($data['text'] ?? '');
+    }
+
+    /**
+     * The multipart `file` part. For a path (old constructor or `::from()` with a path), the file is
+     * re-opened per attempt via a Closure (HC-12). For base64/URL input, the bytes are already resolved
+     * and cached on the `MediaFile`, so a string part is retry-safe by itself.
+     */
+    private static function filePart(string $filePath, \Closure $media): array
+    {
+        if ($filePath !== '') {
+            return ['name' => 'file', 'contents' => fn () => fopen($filePath, 'r'), 'filename' => basename($filePath)];
+        }
+
+        $media = $media();
+
+        return [
+            'name'     => 'file',
+            'contents' => $media->bytes(),
+            'filename' => $media->filename(),
+            'headers'  => ['Content-Type' => $media->mimeType()],
+        ];
     }
 
     /**

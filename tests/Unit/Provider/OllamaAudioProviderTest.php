@@ -12,6 +12,7 @@ use MacroLLM\Config\Config;
 use MacroLLM\Exception\ProviderRequestException;
 use MacroLLM\Exception\UnsupportedAudioFormatException;
 use MacroLLM\Message\AudioRequest;
+use MacroLLM\Message\MediaFile;
 use MacroLLM\Message\TranscriptionRequest;
 use MacroLLM\Provider\OllamaProvider;
 use MacroLLM\Tests\TestCase;
@@ -21,6 +22,12 @@ use MacroLLM\Tests\TestCase;
  */
 final class OllamaAudioProviderTest extends TestCase
 {
+    protected function tearDown(): void
+    {
+        MediaFile::setHttpHandlerFactoryForTesting(null);
+        parent::tearDown();
+    }
+
     /** @param list<Response> $queue @param array<int, mixed> $history */
     private function makeProvider(array $queue, array &$history = [], ?string $apiKey = null): OllamaProvider
     {
@@ -100,6 +107,42 @@ final class OllamaAudioProviderTest extends TestCase
         $body = (string) $history[0]['request']->getBody();
         $this->assertStringContainsString('name="language"', $body);
         $this->assertStringContainsString('es', $body);
+    }
+
+    public function test_transcribe_from_base64_sends_bytes_filename_and_content_type(): void
+    {
+        $history = [];
+        $provider = $this->makeProvider([new Response(200, [], '{"text":"hola"}')], $history);
+        $media = MediaFile::fromBase64(base64_encode('AUDIO-BYTES'), 'audio/wav');
+
+        $response = $provider->transcribe(TranscriptionRequest::from($media, model: 'lfm3-omni:latest'));
+
+        $this->assertSame('hola', $response->text);
+        $request = $history[0]['request'];
+        $body = (string) $request->getBody();
+        $this->assertStringContainsString('name="file"', $body);
+        $this->assertStringContainsString('filename="file.wav"', $body);
+        $this->assertStringContainsString('AUDIO-BYTES', $body);
+        $this->assertStringContainsString('Content-Type: audio/wav', $body);
+    }
+
+    public function test_transcribe_from_url_fetches_once_and_sends_bytes(): void
+    {
+        $fetchHistory = [];
+        $fetchStack = HandlerStack::create(new MockHandler([new Response(200, ['Content-Type' => 'audio/wav'], 'URL-AUDIO-BYTES')]));
+        $fetchStack->push(Middleware::history($fetchHistory));
+        MediaFile::setHttpHandlerFactoryForTesting(fn () => $fetchStack);
+
+        $history = [];
+        $provider = $this->makeProvider([new Response(200, [], '{"text":"hola"}')], $history);
+
+        $response = $provider->transcribe(TranscriptionRequest::from('http://files.test/a.wav', model: 'lfm3-omni:latest'));
+
+        $this->assertSame('hola', $response->text);
+        $this->assertCount(1, $fetchHistory, 'the URL must be fetched exactly once');
+        $body = (string) $history[0]['request']->getBody();
+        $this->assertStringContainsString('URL-AUDIO-BYTES', $body);
+        $this->assertStringContainsString('filename="a.wav"', $body);
     }
 
     public function test_synthesize_sends_json_with_model_no_default_voice(): void

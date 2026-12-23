@@ -11,6 +11,7 @@ use GuzzleHttp\Psr7\Response;
 use MacroLLM\Config\ProviderConfig;
 use MacroLLM\Exception\ProviderRequestException;
 use MacroLLM\Message\AudioRequest;
+use MacroLLM\Message\MediaFile;
 use MacroLLM\Message\TranscriptionRequest;
 use MacroLLM\Provider\OpenAIAudioProvider;
 use MacroLLM\Tests\TestCase;
@@ -28,6 +29,12 @@ final class OpenAIAudioProviderTest extends TestCase
      * @param  list<Response|callable>  $queue
      * @param  History  $history
      */
+    protected function tearDown(): void
+    {
+        MediaFile::setHttpHandlerFactoryForTesting(null);
+        parent::tearDown();
+    }
+
     private function makeProvider(array $queue, array &$history = [], ?int $retries = null): OpenAIAudioProvider
     {
         $stack = HandlerStack::create(new MockHandler($queue));
@@ -150,6 +157,43 @@ final class OpenAIAudioProviderTest extends TestCase
 
         $this->assertSame('AUDIO', $provider->synthesize(new AudioRequest('hola'))->content);
         $this->assertCount(2, $history, 'the configured retry budget must reach the audio transport');
+    }
+
+    public function testTranscribeFromBase64SendsBytesFilenameAndContentType(): void
+    {
+        $history = [];
+        $provider = $this->makeProvider([new Response(200, [], '{"text":"transcript"}')], $history);
+        $media = MediaFile::fromBase64(base64_encode('AUDIO-BYTES'), 'audio/wav');
+
+        $response = $provider->transcribe(TranscriptionRequest::from($media));
+
+        $this->assertSame('transcript', $response->text);
+        $body = (string) $history[0]['request']->getBody();
+        $this->assertStringContainsString('name="file"', $body);
+        $this->assertStringContainsString('filename="file.wav"', $body);
+        $this->assertStringContainsString('AUDIO-BYTES', $body);
+        $this->assertStringContainsString('Content-Type: audio/wav', $body);
+    }
+
+    public function testTranscribeFromUrlFetchesOnceEvenWhenProviderCallIsRetried(): void
+    {
+        $fetchHistory = [];
+        $fetchStack = HandlerStack::create(new MockHandler([new Response(200, ['Content-Type' => 'audio/wav'], 'URL-AUDIO-BYTES')]));
+        $fetchStack->push(Middleware::history($fetchHistory));
+        MediaFile::setHttpHandlerFactoryForTesting(fn () => $fetchStack);
+
+        $history = [];
+        $provider = $this->makeProvider(
+            [new Response(503, [], ''), new Response(200, [], '{"text":"transcript"}')],
+            $history,
+            retries: 1,
+        );
+
+        $response = $provider->transcribe(TranscriptionRequest::from('http://files.test/a.wav'));
+
+        $this->assertSame('transcript', $response->text);
+        $this->assertCount(2, $history);
+        $this->assertCount(1, $fetchHistory, 'the URL must be fetched exactly once regardless of provider retries');
     }
 
     public function testRetriedTranscriptionUploadsTheWholeFileAgain(): void
