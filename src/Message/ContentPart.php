@@ -15,6 +15,7 @@ final class ContentPart
         public readonly string $value,           // text string | image URL | base64 data
         public readonly ?string $mimeType = null, // required for image_base64
         public readonly string $detail = 'auto', // 'auto'|'low'|'high' for image_url
+        public readonly ?MediaFile $media = null, // carries the MediaFile for ImageMedia/Audio parts
     ) {}
 
     public static function text(string $text): self
@@ -34,5 +35,23 @@ final class ContentPart
     public static function imageBase64(string $base64, string $mimeType): self
     {
         return new self(ContentPartType::ImageBase64, $base64, mimeType: $mimeType);
+    }
+
+    /**
+     * An image carried as a {@see MediaFile}. Each provider decides whether to send it as a URL or
+     * base64 depending on what it accepts on the wire.
+     */
+    public static function image(MediaFile|string $file): self
+    {
+        return new self(ContentPartType::ImageMedia, '', media: is_string($file) ? MediaFile::from($file) : $file);
+    }
+
+    /**
+     * Audio carried as a {@see MediaFile}. Every provider that supports audio input sends it as
+     * base64; a provider with no audio mapping throws before sending.
+     */
+    public static function audio(MediaFile|string $file): self
+    {
+        return new self(ContentPartType::Audio, '', media: is_string($file) ? MediaFile::from($file) : $file);
     }
 }

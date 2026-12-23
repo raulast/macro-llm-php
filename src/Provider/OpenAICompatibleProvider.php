@@ -10,6 +10,7 @@ use MacroLLM\Message\FinishReason;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\InternalResponse;
+use MacroLLM\Message\MediaFile;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Message\Role;
 use MacroLLM\Message\StreamChunk;
@@ -206,6 +207,49 @@ class OpenAICompatibleProvider extends AbstractProvider
      * @param InternalMessage[] $messages
      * @return array<int, array<string, mixed>>
      */
+    /**
+     * Whether a {@see ContentPartType::ImageMedia} backed by a URL may be sent as `image_url` with a
+     * remote URL instead of base64. Ollama rejects image URLs on the wire (L12), so it overrides this
+     * to false.
+     */
+    protected function imageUrlAllowed(): bool
+    {
+        return true;
+    }
+
+    /** @return array<string, mixed> */
+    private function mapImageMedia(MediaFile $media): array
+    {
+        if ($media->isUrl() && $this->imageUrlAllowed()) {
+            return ['type' => 'image_url', 'image_url' => ['url' => $media->url(), 'detail' => 'auto']];
+        }
+
+        return [
+            'type'      => 'image_url',
+            'image_url' => ['url' => 'data:' . $media->mimeType() . ';base64,' . $media->base64(), 'detail' => 'auto'],
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function mapAudioMedia(MediaFile $media): array
+    {
+        return [
+            'type'        => 'input_audio',
+            'input_audio' => ['data' => $media->base64(), 'format' => self::audioFormatFromMime($media->mimeType())],
+        ];
+    }
+
+    private static function audioFormatFromMime(string $mime): string
+    {
+        $subtype = strtolower(trim(explode('/', $mime)[1] ?? 'wav'));
+
+        return match ($subtype) {
+            'mpeg', 'mp3'  => 'mp3',
+            'x-wav', 'wave' => 'wav',
+            default        => $subtype,
+        };
+    }
+
     private function mapMessages(array $messages): array
     {
         $mapped = [];
@@ -242,6 +286,8 @@ class OpenAICompatibleProvider extends AbstractProvider
                             'detail' => $part->detail,
                         ],
                     ],
+                    ContentPartType::ImageMedia => $this->mapImageMedia($part->media),
+                    ContentPartType::Audio      => $this->mapAudioMedia($part->media),
                 },
                 $message->content,
             );

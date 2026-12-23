@@ -22,7 +22,8 @@ to a file under that tree (for example `MacroLLM\Message\InternalRequest` maps t
 | `Role` (enum) | `MacroLLM\Message` | system\|user\|assistant\|tool |
 | `FinishReason` (enum) | `MacroLLM\Message` | Stop\|ToolCalls\|Length\|ContentFilter\|Error |
 | `ContentPart` | `MacroLLM\Message` | Single part within a multimodal message |
-| `ContentPartType` (enum) | `MacroLLM\Message` | Text\|ImageUrl\|ImageBase64 |
+| `ContentPartType` (enum) | `MacroLLM\Message` | Text\|ImageUrl\|ImageBase64\|ImageMedia\|Audio |
+| `MediaFile` | `MacroLLM\Message` | File (image or audio) passed by path, base64, or URL; converted to whatever each provider accepts |
 | `ResponseFormat` | `MacroLLM\Message` | Structured output — JSON or JSON Schema enforcement |
 | `ToolDefinition` | `MacroLLM\Tool` | Tool name+schema+callable |
 | `ToolCall` | `MacroLLM\Tool` | Model-issued tool invocation |
@@ -88,7 +89,8 @@ a case performed against the wrong backing value silently changes behavior.
 - `Role` (string, `MacroLLM\Message`): `system`, `user`, `assistant`, `tool`
 - `FinishReason` (string, `MacroLLM\Message`): `stop`, `tool_calls`, `length`,
   `content_filter`, `error`
-- `ContentPartType` (string, `MacroLLM\Message`): `text`, `image_url`, `image_base64`
+- `ContentPartType` (string, `MacroLLM\Message`): `text`, `image_url`, `image_base64`,
+  `image_media`, `audio`
 - `AgentStepType` (string, `MacroLLM\Agent`): `llm_response`, `tool_call`,
   `tool_result`, `final_response`
 - `ToolStatus` (string, `MacroLLM\Tool`): `ok`, `error`
@@ -114,3 +116,40 @@ domain — `Message`, `Contract`, and `Registry` — has zero framework dependen
 in those namespaces imports Laravel, Slim, or any other integration package, which keeps
 the domain layer portable and testable in isolation. Framework glue lives only in
 `MacroLLM\Integration`.
+
+## Passing files (images and audio)
+
+`MediaFile` (`MacroLLM\Message`) accepts a file three ways — the package converts it to
+whatever each provider needs on the wire:
+
+- `MediaFile::fromPath(string $path, ?string $mimeType = null)` — local file; mime guessed
+  from the extension when omitted.
+- `MediaFile::fromBase64(string $base64, string $mimeType)` — raw base64, no data URI prefix.
+- `MediaFile::fromUrl(string $url, ?string $mimeType = null, int $maxBytes = 20_971_520)` —
+  `http`/`https` only. **Lazy**: nothing is fetched until `base64()`/`bytes()` is called, and
+  the fetch is cached. The fetch uses a 10s connect / 30s total timeout, follows at most 3
+  redirects (http/https only), enforces `$maxBytes` via `Content-Length` and the actual bytes
+  read, and throws `MediaFileException` on a non-2xx response, a disallowed scheme, or an
+  oversized body.
+- `MediaFile::from(string $input, ?string $mimeType = null)` — auto-detects, in order: a
+  `data:<mime>;base64,<payload>` URI, an `http(s)://` URL, any other `scheme://` (rejected),
+  an existing readable file path, then strict base64 (mime given or sniffed from magic bytes;
+  otherwise an exception asking for `$mimeType`).
+
+Used in chat via `ContentPart::image(MediaFile|string $file)` and
+`ContentPart::audio(MediaFile|string $file)` (a string argument is passed through
+`MediaFile::from()`).
+
+**Transport matrix** (odd/tasks/ollama-local-support.md S9/L12):
+
+| Provider | Image | Audio |
+|---|---|---|
+| OpenAI-compatible (OpenAI, Groq, DeepSeek, Mistral, etc.) | URL passthrough, or base64 data URI | base64 `input_audio` |
+| Ollama | always base64 data URI (Ollama 400s on image URLs) | base64 `input_audio` |
+| Anthropic | `source` url or base64 | unsupported — throws `UnsupportedMediaException` before sending |
+| Gemini | always base64 `inlineData` (URLs are fetched client-side, never sent as `fileData`) | always base64 `inlineData` |
+| Cohere | unsupported — throws `UnsupportedMediaException` before sending | unsupported — throws `UnsupportedMediaException` before sending |
+
+The legacy `ContentPart::imageUrl()` / `ContentPart::imageBase64()` and
+`InternalMessage::userWithImage()` are unchanged and remain the simplest path for plain
+images.

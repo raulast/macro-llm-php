@@ -7,6 +7,7 @@ namespace MacroLLM\Provider;
 use MacroLLM\Message\ContentPart;
 use MacroLLM\Message\ContentPartType;
 use MacroLLM\Exception\StructuredOutputUnsupportedException;
+use MacroLLM\Exception\UnsupportedMediaException;
 use MacroLLM\Message\FinishReason;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
@@ -323,6 +324,10 @@ class AnthropicProvider extends AbstractProvider
                             'data'       => $part->value,
                         ],
                     ],
+                    ContentPartType::ImageMedia => $part->media->isUrl()
+                        ? ['type' => 'image', 'source' => ['type' => 'url', 'url' => $part->media->url()]]
+                        : ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $part->media->mimeType(), 'data' => $part->media->base64()]],
+                    ContentPartType::Audio => throw UnsupportedMediaException::forAudio($this->name()),
                 };
             }, $message->content);
 

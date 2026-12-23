@@ -10,10 +10,12 @@ use MacroLLM\Contract\ImageProviderInterface;
 use MacroLLM\Contract\AudioProviderInterface;
 use MacroLLM\Contract\RerankingProviderInterface;
 use MacroLLM\Exception\StructuredOutputUnsupportedException;
+use MacroLLM\Exception\UnsupportedMediaException;
 use MacroLLM\Message\ContentPart;
 use MacroLLM\Message\FinishReason;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
+use MacroLLM\Message\MediaFile;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Provider\AnthropicProvider;
 use MacroLLM\Tests\TestCase;
@@ -416,6 +418,47 @@ class AnthropicProviderTest extends TestCase
         $this->assertSame('image', $content[1]['type']);
         $this->assertSame('url', $content[1]['source']['type']);
         $this->assertSame('https://example.com/img.jpg', $content[1]['source']['url']);
+    }
+
+    public function testToPayloadImageMediaFromUrlUsesUrlSource(): void
+    {
+        $provider = $this->makeProvider();
+        $request = new InternalRequest([
+            InternalMessage::userWithParts(ContentPart::image(MediaFile::fromUrl('https://example.com/a.png'))),
+        ]);
+
+        $content = $provider->toPayload($request)['messages'][0]['content'];
+
+        $this->assertSame('image', $content[0]['type']);
+        $this->assertSame('url', $content[0]['source']['type']);
+        $this->assertSame('https://example.com/a.png', $content[0]['source']['url']);
+    }
+
+    public function testToPayloadImageMediaFromBase64UsesBase64Source(): void
+    {
+        $provider = $this->makeProvider();
+        $request = new InternalRequest([
+            InternalMessage::userWithParts(ContentPart::image(MediaFile::fromBase64('iVBORw0KGgo=', 'image/png'))),
+        ]);
+
+        $content = $provider->toPayload($request)['messages'][0]['content'];
+
+        $this->assertSame('image', $content[0]['type']);
+        $this->assertSame('base64', $content[0]['source']['type']);
+        $this->assertSame('image/png', $content[0]['source']['media_type']);
+        $this->assertSame('iVBORw0KGgo=', $content[0]['source']['data']);
+    }
+
+    public function testToPayloadAudioMediaThrowsBeforeSending(): void
+    {
+        $provider = $this->makeProvider();
+        $request = new InternalRequest([
+            InternalMessage::userWithParts(ContentPart::audio(MediaFile::fromBase64(base64_encode('wav'), 'audio/wav'))),
+        ]);
+
+        $this->expectException(UnsupportedMediaException::class);
+        $this->expectExceptionMessage('does not support audio input');
+        $provider->toPayload($request);
     }
 
     // ── Capability interfaces ─────────────────────────────────────────────

@@ -7,6 +7,8 @@ namespace MacroLLM\Provider;
 use MacroLLM\Contract\EmbeddingProviderInterface;
 use MacroLLM\Contract\RerankingProviderInterface;
 use MacroLLM\Exception\StructuredOutputUnsupportedException;
+use MacroLLM\Exception\UnsupportedMediaException;
+use MacroLLM\Message\ContentPartType;
 use MacroLLM\Message\EmbeddingRequest;
 use MacroLLM\Message\EmbeddingResponse;
 use MacroLLM\Message\RankedDocument;
@@ -50,6 +52,10 @@ final class CohereProvider extends AbstractProvider implements
 
     public function toPayload(InternalRequest $request): array
     {
+        foreach ($request->messages as $m) {
+            $this->assertNoMedia($m);
+        }
+
         $payload = [
             'model'    => $this->config->defaultModel,
             'messages' => array_map(
@@ -109,6 +115,26 @@ final class CohereProvider extends AbstractProvider implements
      *
      * @return array<string, mixed>
      */
+    /**
+     * Cohere has no wire mapping for image/audio MediaFile parts; unsupported media must never be
+     * silently dropped from the payload, so it is refused up front instead.
+     */
+    private function assertNoMedia(InternalMessage $message): void
+    {
+        if (!$message->isMultimodal()) {
+            return;
+        }
+
+        foreach ($message->content as $part) {
+            if ($part->type === ContentPartType::Audio) {
+                throw UnsupportedMediaException::forAudio($this->name());
+            }
+            if ($part->type === ContentPartType::ImageMedia) {
+                throw UnsupportedMediaException::forImage($this->name());
+            }
+        }
+    }
+
     private function mapResponseFormat(ResponseFormat $format): array
     {
         $responseFormat = ['type' => 'json_object'];

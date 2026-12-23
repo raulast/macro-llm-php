@@ -14,6 +14,7 @@ use MacroLLM\Message\ContentPart;
 use MacroLLM\Message\FinishReason;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
+use MacroLLM\Message\MediaFile;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Provider\GeminiProvider;
 use MacroLLM\Tests\TestCase;
@@ -277,6 +278,40 @@ class GeminiProviderTest extends TestCase
         // Gemini uses fileData for image URLs
         $this->assertArrayHasKey('fileData', $parts[1]);
         $this->assertSame('https://example.com/img.jpg', $parts[1]['fileData']['fileUri']);
+    }
+
+    public function testToPayloadImageMediaFromUrlFetchesClientSideInsteadOfFileData(): void
+    {
+        MediaFile::setHttpHandlerFactoryForTesting(fn () => \GuzzleHttp\HandlerStack::create(
+            new \GuzzleHttp\Handler\MockHandler([new \GuzzleHttp\Psr7\Response(200, ['Content-Type' => 'image/png'], 'pngbytes')]),
+        ));
+
+        $provider = $this->makeProvider();
+        $request = new InternalRequest([
+            InternalMessage::userWithParts(ContentPart::image(MediaFile::fromUrl('https://example.com/a.png'))),
+        ]);
+
+        $parts = $provider->toPayload($request)['contents'][0]['parts'];
+
+        MediaFile::setHttpHandlerFactoryForTesting(null);
+
+        $this->assertArrayHasKey('inlineData', $parts[0]);
+        $this->assertArrayNotHasKey('fileData', $parts[0]);
+        $this->assertSame('image/png', $parts[0]['inlineData']['mimeType']);
+        $this->assertSame(base64_encode('pngbytes'), $parts[0]['inlineData']['data']);
+    }
+
+    public function testToPayloadAudioMediaUsesInlineData(): void
+    {
+        $provider = $this->makeProvider();
+        $request = new InternalRequest([
+            InternalMessage::userWithParts(ContentPart::audio(MediaFile::fromBase64(base64_encode('wav'), 'audio/wav'))),
+        ]);
+
+        $parts = $provider->toPayload($request)['contents'][0]['parts'];
+
+        $this->assertSame('audio/wav', $parts[0]['inlineData']['mimeType']);
+        $this->assertSame(base64_encode('wav'), $parts[0]['inlineData']['data']);
     }
 
     // ── toPayload: system instruction ────────────────────────────────────

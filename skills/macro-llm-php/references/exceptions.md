@@ -31,6 +31,8 @@ base; the nineteen concrete classes below extend it.
 | `ContainerBindingException` | `MacroLLM\Exception` | `string $containerClass` | PSR-11 container is read-only |
 | `DecisionValidationException` | `MacroLLM\Exception` | static factories, e.g. `questionCount()` | `DecisionRequest` violates the decision API contract (1-64 questions, criteria shape); thrown before sending, never fails over |
 | `UnsupportedAudioFormatException` | `MacroLLM\Exception` | `string $providerName, string $format` | `OllamaProvider::synthesize()` was asked for a format other than `wav`/`pcm` (e.g. `mp3`); thrown before sending, no request is made |
+| `MediaFileException` | `MacroLLM\Exception` | static factories, e.g. `unreadablePath()`, `unsupportedScheme()`, `tooLarge()` | `MediaFile` construction or lazy URL fetch failed: unreadable path, invalid base64, non-http(s) scheme, non-2xx response, oversized body, or ambiguous `from()` input |
+| `UnsupportedMediaException` | `MacroLLM\Exception` | static factories `forAudio()`, `forImage()` | A provider has no wire mapping for an image/audio `MediaFile` part (Anthropic audio, Cohere audio and image); thrown before sending, the media is never silently dropped |
 
 ## Exposed properties
 

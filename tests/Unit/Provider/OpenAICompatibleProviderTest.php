@@ -15,6 +15,7 @@ use MacroLLM\Message\ContentPart;
 use MacroLLM\Message\FinishReason;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
+use MacroLLM\Message\MediaFile;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Provider\AzureOpenAIProvider;
 use MacroLLM\Provider\DeepSeekProvider;
@@ -249,6 +250,74 @@ class OpenAICompatibleProviderTest extends TestCase
 
         $this->assertSame('image_url', $content[1]['type']);
         $this->assertSame('https://example.com/img.jpg', $content[1]['image_url']['url']);
+    }
+
+    public function testToPayloadImageMediaFromUrlPassesThroughOnOpenAI(): void
+    {
+        $provider = $this->makeProvider();
+        $request = new InternalRequest([
+            InternalMessage::userWithParts(ContentPart::image(MediaFile::fromUrl('https://example.com/a.png'))),
+        ]);
+
+        $content = $provider->toPayload($request)['messages'][0]['content'];
+
+        $this->assertSame('image_url', $content[0]['type']);
+        $this->assertSame('https://example.com/a.png', $content[0]['image_url']['url']);
+    }
+
+    public function testToPayloadImageMediaFromPathSendsBase64DataUri(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'media') . '.png';
+        file_put_contents($path, 'pngbytes');
+        $provider = $this->makeProvider();
+        $request = new InternalRequest([
+            InternalMessage::userWithParts(ContentPart::image(MediaFile::fromPath($path))),
+        ]);
+
+        $content = $provider->toPayload($request)['messages'][0]['content'];
+        unlink($path);
+
+        $this->assertSame('image_url', $content[0]['type']);
+        $this->assertSame('data:image/png;base64,' . base64_encode('pngbytes'), $content[0]['image_url']['url']);
+    }
+
+    public function testToPayloadAudioMediaSendsInputAudioBase64(): void
+    {
+        $provider = $this->makeProvider();
+        $request = new InternalRequest([
+            InternalMessage::userWithParts(ContentPart::audio(MediaFile::fromBase64(base64_encode('wavbytes'), 'audio/wav'))),
+        ]);
+
+        $content = $provider->toPayload($request)['messages'][0]['content'];
+
+        $this->assertSame([
+            'type'        => 'input_audio',
+            'input_audio' => ['data' => base64_encode('wavbytes'), 'format' => 'wav'],
+        ], $content[0]);
+    }
+
+    public function testToPayloadAudioMediaFromMpegMimeMapsToMp3Format(): void
+    {
+        $provider = $this->makeProvider();
+        $request = new InternalRequest([
+            InternalMessage::userWithParts(ContentPart::audio(MediaFile::fromBase64(base64_encode('x'), 'audio/mpeg'))),
+        ]);
+
+        $content = $provider->toPayload($request)['messages'][0]['content'];
+        $this->assertSame('mp3', $content[0]['input_audio']['format']);
+    }
+
+    public function testToPayloadOllamaAlwaysSendsImageAsBase64EvenFromUrl(): void
+    {
+        $provider = new OllamaProvider(new ProviderConfig(apiKey: null, defaultModel: 'lfm3-omni:latest'));
+        $request = new InternalRequest([
+            InternalMessage::userWithParts(ContentPart::image(MediaFile::fromBase64(base64_encode('pngbytes'), 'image/png'))),
+        ]);
+
+        $content = $provider->toPayload($request)['messages'][0]['content'];
+
+        $this->assertSame('image_url', $content[0]['type']);
+        $this->assertSame('data:image/png;base64,' . base64_encode('pngbytes'), $content[0]['image_url']['url']);
     }
 
     // ── toPayload: ResponseFormat ──────────────────────────────────────────

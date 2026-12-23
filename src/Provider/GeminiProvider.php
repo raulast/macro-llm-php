@@ -357,6 +357,12 @@ final class GeminiProvider extends AbstractProvider implements
                             'data'     => $part->value,
                         ],
                     ],
+                    // A MediaFile is always inlined, even when it wraps a URL: Gemini's fileData
+                    // expects a File API URI, not an arbitrary remote URL, so URLs are fetched
+                    // client-side instead.
+                    ContentPartType::ImageMedia, ContentPartType::Audio => [
+                        'inlineData' => ['mimeType' => $part->media->mimeType(), 'data' => $part->media->base64()],
+                    ],
                 };
             }, $message->content);
 

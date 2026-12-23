@@ -33,6 +33,16 @@ final class OllamaProvider extends OpenAICompatibleProvider implements AudioProv
     }
 
     /**
+     * Ollama rejects image URLs on the wire (odd/tasks/ollama-local-support.md L12: chat `image_url`
+     * with an http URL → 400 "image URLs are not currently supported"), so every image is sent as a
+     * base64 data URI regardless of how the MediaFile was constructed.
+     */
+    protected function imageUrlAllowed(): bool
+    {
+        return false;
+    }
+
+    /**
      * Auth is optional for Ollama — only include Bearer header if apiKey is set.
      */
     public function headers(): array

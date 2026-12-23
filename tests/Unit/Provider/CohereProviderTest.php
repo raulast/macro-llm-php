@@ -11,9 +11,12 @@ use MacroLLM\Contract\ImageProviderInterface;
 use MacroLLM\Contract\RerankingProviderInterface;
 use MacroLLM\Exception\SchemaException;
 use MacroLLM\Exception\StructuredOutputUnsupportedException;
+use MacroLLM\Exception\UnsupportedMediaException;
+use MacroLLM\Message\ContentPart;
 use MacroLLM\Message\FinishReason;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
+use MacroLLM\Message\MediaFile;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Provider\CohereProvider;
 use MacroLLM\Tests\TestCase;
@@ -27,6 +30,30 @@ class CohereProviderTest extends TestCase
     private function makeProvider(): CohereProvider
     {
         return new CohereProvider(new ProviderConfig(apiKey: 'cohere-key', defaultModel: 'command-r-plus'));
+    }
+
+    public function testToPayloadAudioMediaThrowsBeforeSending(): void
+    {
+        $provider = $this->makeProvider();
+        $request = new InternalRequest([
+            InternalMessage::userWithParts(ContentPart::audio(MediaFile::fromBase64(base64_encode('wav'), 'audio/wav'))),
+        ]);
+
+        $this->expectException(UnsupportedMediaException::class);
+        $this->expectExceptionMessage('does not support audio input');
+        $provider->toPayload($request);
+    }
+
+    public function testToPayloadImageMediaThrowsBeforeSending(): void
+    {
+        $provider = $this->makeProvider();
+        $request = new InternalRequest([
+            InternalMessage::userWithParts(ContentPart::image(MediaFile::fromBase64(base64_encode('png'), 'image/png'))),
+        ]);
+
+        $this->expectException(UnsupportedMediaException::class);
+        $this->expectExceptionMessage('does not support image input');
+        $provider->toPayload($request);
     }
 
     // ── toResponse ─────────────────────────────────────────────────────────
