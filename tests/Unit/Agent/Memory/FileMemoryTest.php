@@ -165,6 +165,45 @@ final class FileMemoryTest extends TestCase
         $this->assertNull($message->name);
     }
 
+    // ── provider reasoning state (T7b) ───────────────────────────────────────
+
+    public function test_assistant_provider_state_round_trips_through_the_json_file(): void
+    {
+        $providerState = [
+            'anthropic' => [
+                ['type' => 'thinking', 'thinking' => 'let me think', 'signature' => 'sig-1'],
+                ['type' => 'redacted_thinking', 'data' => 'enc-data'],
+            ],
+        ];
+
+        $memory = $this->memory();
+        $memory->append(InternalMessage::assistant(null, [new ToolCall('tc_1', 'get_weather', [])], $providerState));
+
+        $this->assertSame($providerState, $this->memory()->getHistory()[0]->providerState);
+    }
+
+    public function test_a_message_without_provider_state_round_trips_as_null(): void
+    {
+        $memory = $this->memory();
+        $memory->append(InternalMessage::user('plain'));
+
+        $this->assertNull($this->memory()->getHistory()[0]->providerState);
+    }
+
+    public function test_stored_data_written_before_provider_state_existed_still_loads(): void
+    {
+        file_put_contents($this->filePath, json_encode([[
+            'role' => 'assistant',
+            'content' => 'hi',
+            'tool_calls' => [],
+            'tool_call_id' => null,
+            'name' => null,
+            // No 'provider_state' key: the shape this field wrote before T7b.
+        ]]));
+
+        $this->assertNull($this->memory()->getHistory()[0]->providerState);
+    }
+
     // ── cross-instance read ─────────────────────────────────────────────────
 
     public function test_a_second_instance_sees_history_written_by_the_first(): void

@@ -1,8 +1,9 @@
 # Reasoning: uniform control and visible text
 
 S7 gap: thinking-model reasoning text was never exposed, and each provider controls it differently.
-T7a closes both halves — control and visibility — for one turn. T7b (preserving provider reasoning
-state, e.g. Anthropic signatures, across Agent tool-loop turns) is a separate, later unit.
+T7a closes both halves — control and visibility — for one turn. T7b preserves provider reasoning
+state (Anthropic thinking/redacted_thinking blocks + signatures, Gemini thoughtSignature) across
+Agent tool-loop turns and memory, below.
 
 ## Uniform control: `GenerationOptions`
 
@@ -70,3 +71,56 @@ chunk's `InternalResponse::$reasoning` (`null` when no provider ever sent one).
 `reasoning-start` / `reasoning-delta` / `reasoning-end` parts for every `reasoningDelta` it sees,
 and always closes the open reasoning block (`reasoning-end`) before a `text-start` or
 `tool-input-start` part begins — a reasoning block never straddles a text or tool part.
+
+## Preserving reasoning state across tool-use turns (T7b)
+
+Anthropic's rule for the Messages API is explicit: **"When you return a tool result, send the
+assistant message whole, with every `thinking` and `redacted_thinking` block in its original
+order."** Dropping all of them loses Claude's reasoning even when there's no error; editing,
+reordering, or dropping only some of them can get the request rejected with a 400; keeping
+`thinking` but dropping `redacted_thinking` can also 400. Gemini's analogous rule: a `thoughtSignature`
+attached to a part (including a `functionCall` part) must be resent exactly on the next turn, or the
+response can come back with `finishReason: MISSING_THOUGHT_SIGNATURE`.
+
+This package carries that state opaquely on `InternalMessage::$providerState` (`?array`, default
+`null`, last constructor/factory parameter — backward compatible), keyed by provider family:
+
+```php
+[
+    'anthropic' => [ /* ordered content blocks, exactly as the API returned them */
+        ['type' => 'thinking', 'thinking' => '...', 'signature' => '...'],
+        ['type' => 'redacted_thinking', 'data' => '...'],
+    ],
+    'gemini' => [
+        'functionCalls' => [0 => 'signature-for-first-call', 2 => 'signature-for-third-call'],
+        'text' => 'signature-for-the-text-part-or-null',
+    ],
+]
+```
+
+`InternalResponse::$providerState` carries the same shape, populated by `toResponse()` on a
+non-stream call and assembled incrementally during a stream by
+`MacroLLM\Message\ProviderStateAccumulator` — from Anthropic's `content_block_start` (thinking
+start, or a whole `redacted_thinking` block) + `thinking_delta` + `signature_delta` events, or from
+Gemini's `thoughtSignature` field on each streamed part. `Agent::run()` and `Agent::stream()` both
+copy `$response->providerState` onto the assistant `InternalMessage` they append to the request and
+to memory, through `recordAssistantResponse()` / `runToolTurn()` — so the state a provider returned
+on turn N is exactly what travels back on turn N+1.
+
+On the way out, `AnthropicProvider::toPayload()`'s message mapping emits the carried blocks FIRST,
+unmodified, in their original order — before any text or `tool_use` block — matching the API's own
+example. `GeminiProvider` re-attaches each `thoughtSignature` to the part it belongs to: a
+`functionCall` part by its position among that message's tool calls, or the text part.
+
+A message with no `providerState` maps exactly as it did before T7b — this is purely additive. A
+provider of a DIFFERENT family ignores a state it does not recognize (it only ever reads its own
+key), so **a failover from Anthropic to Gemini (or to any OpenAI-compatible server) cannot carry
+reasoning state across that hop**: the receiving provider has no opaque block to resend, and the
+model starts that turn without the discarded provider's reasoning. This is accepted as a documented
+limitation, not a bug — there is no shared encoding between providers for an opaque, provider-signed
+block.
+
+Every conversation memory driver (`InMemoryMemory`, `FileMemory`, `SqliteMemory`, `RedisMemory`)
+persists `providerState` losslessly alongside the rest of the message; `NullMemory` discards
+everything as always. Data written before T7b has no `provider_state` field/column and still loads
+(treated as `null`).

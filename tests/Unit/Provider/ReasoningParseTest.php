@@ -114,7 +114,7 @@ final class ReasoningParseTest extends TestCase
         $this->assertSame('', $chunk->delta);
     }
 
-    public function test_anthropic_stream_signature_delta_is_ignored_here(): void
+    public function test_anthropic_stream_signature_delta_carries_provider_state_not_reasoning_text(): void
     {
         $provider = new AnthropicProvider(new ProviderConfig(apiKey: 'k', defaultModel: 'claude-sonnet-5-6'));
         $chunk = $provider->parseStreamEvent(
@@ -122,7 +122,11 @@ final class ReasoningParseTest extends TestCase
             0,
         );
 
-        $this->assertNull($chunk);
+        // A signature is opaque reasoning STATE (T7b), not reasoning TEXT: it carries no delta/reasoningDelta,
+        // only a providerStateFragment for ProviderStateAccumulator to fold.
+        $this->assertSame('', $chunk->delta);
+        $this->assertSame('', $chunk->reasoningDelta);
+        $this->assertSame(['anthropicSignatureDelta' => ['index' => 0, 'signature' => 'EqMB']], $chunk->providerStateFragment);
     }
 
     // ── Gemini (thought parts) ────────────────────────────────────────────────────────────────────────────

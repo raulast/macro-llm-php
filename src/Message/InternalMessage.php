@@ -12,6 +12,11 @@ final class InternalMessage
     /**
      * @param string|ContentPart[]|null $content  String for text-only; ContentPart[] for multimodal
      * @param ToolCall[] $toolCalls
+     * @param array<string, mixed>|null $providerState  Opaque, provider-family-scoped reasoning state on an
+     *                                                   assistant message (e.g. Anthropic thinking/redacted_thinking
+     *                                                   blocks, Gemini thoughtSignature per part), keyed by
+     *                                                   provider family. Never interpreted by a provider of another
+     *                                                   family; a failover to another family cannot carry it.
      */
     public function __construct(
         public readonly Role $role,
@@ -19,6 +24,7 @@ final class InternalMessage
         public readonly array $toolCalls = [],
         public readonly ?string $toolCallId = null,
         public readonly ?string $name = null,
+        public readonly ?array $providerState = null,
     ) {}
 
     public static function system(string $content): self
@@ -99,10 +105,13 @@ final class InternalMessage
         };
     }
 
-    /** @param ToolCall[] $toolCalls */
-    public static function assistant(?string $content, array $toolCalls = []): self
+    /**
+     * @param ToolCall[] $toolCalls
+     * @param array<string, mixed>|null $providerState
+     */
+    public static function assistant(?string $content, array $toolCalls = [], ?array $providerState = null): self
     {
-        return new self(role: Role::Assistant, content: $content, toolCalls: $toolCalls);
+        return new self(role: Role::Assistant, content: $content, toolCalls: $toolCalls, providerState: $providerState);
     }
 
     public static function tool(ToolResult $result): self

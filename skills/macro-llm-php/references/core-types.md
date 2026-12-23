@@ -16,10 +16,11 @@ to a file under that tree (for example `MacroLLM\Message\InternalRequest` maps t
 | `MacroLLM` | `MacroLLM` | Main entry point |
 | `InternalRequest` | `MacroLLM\Message` | Provider-agnostic request |
 | `InternalResponse` | `MacroLLM\Message` | Provider-agnostic response |
-| `InternalMessage` | `MacroLLM\Message` | Single conversation turn (text or `ContentPart[]` for multimodal) |
-| `StreamChunk` | `MacroLLM\Message` | Streaming delta, optionally carrying `ToolCallDelta` fragments and/or `Usage` reported by that event |
+| `InternalMessage` | `MacroLLM\Message` | Single conversation turn (text or `ContentPart[]` for multimodal); `$providerState` (`?array`, default `null`) carries opaque, provider-family-scoped reasoning state on an assistant message (Anthropic thinking/redacted_thinking blocks + signatures, Gemini thoughtSignature per part) — see `reasoning.md` T7b |
+| `StreamChunk` | `MacroLLM\Message` | Streaming delta, optionally carrying `ToolCallDelta` fragments, `Usage` reported by that event, and/or a `providerStateFragment` (T7b) |
 | `ToolCallDelta` | `MacroLLM\Message` | One tool-call fragment arriving mid-stream (`index`, `id`, `name`, `argumentsDelta`) |
 | `StreamAccumulator` | `MacroLLM\Message` | Assembles `ToolCallDelta` fragments across one stream into complete `ToolCall`s |
+| `ProviderStateAccumulator` | `MacroLLM\Message` | Assembles `StreamChunk::$providerStateFragment` fragments across one stream into `InternalResponse::$providerState` (T7b) |
 | `Usage` | `MacroLLM\Message` | Token usage metadata |
 | `Role` (enum) | `MacroLLM\Message` | system\|user\|assistant\|tool |
 | `FinishReason` (enum) | `MacroLLM\Message` | Stop\|ToolCalls\|Length\|ContentFilter\|Error |

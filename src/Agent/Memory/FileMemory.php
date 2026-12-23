@@ -60,6 +60,7 @@ final class FileMemory implements ConversationMemoryInterface
             ], $m->toolCalls),
             'tool_call_id' => $m->toolCallId,
             'name'         => $m->name,
+            'provider_state' => $m->providerState,
         ];
     }
 
@@ -76,6 +77,7 @@ final class FileMemory implements ConversationMemoryInterface
             toolCalls:  $toolCalls,
             toolCallId: $row['tool_call_id'] ?? null,
             name:       $row['name'] ?? null,
+            providerState: $row['provider_state'] ?? null,
         );
     }
 }

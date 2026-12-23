@@ -146,4 +146,14 @@ final class InMemoryMemoryTest extends TestCase
         $this->assertCount(1, $first->getHistory());
         $this->assertSame([], $second->getHistory());
     }
+
+    public function test_assistant_provider_state_round_trips_since_the_message_object_is_retained_as_is(): void
+    {
+        $providerState = ['anthropic' => [['type' => 'thinking', 'thinking' => 'x', 'signature' => 'y']]];
+        $memory = new InMemoryMemory();
+
+        $memory->append(InternalMessage::assistant(null, [new ToolCall('tc_1', 'get_weather', [])], $providerState));
+
+        $this->assertSame($providerState, $memory->getHistory()[0]->providerState);
+    }
 }

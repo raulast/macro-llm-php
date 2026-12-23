@@ -29,8 +29,8 @@ final class SqliteMemory implements ConversationMemoryInterface
     public function append(InternalMessage $message): void
     {
         $stmt = $this->pdo->prepare(
-            'INSERT INTO messages (conversation_id, role, content, tool_calls_json, tool_call_id, name)
-             VALUES (:cid, :role, :content, :tool_calls, :tool_call_id, :name)'
+            'INSERT INTO messages (conversation_id, role, content, tool_calls_json, tool_call_id, name, provider_state_json)
+             VALUES (:cid, :role, :content, :tool_calls, :tool_call_id, :name, :provider_state)'
         );
 
         $stmt->execute([
@@ -46,6 +46,7 @@ final class SqliteMemory implements ConversationMemoryInterface
                                     : null,
             ':tool_call_id' => $message->toolCallId,
             ':name'         => $message->name,
+            ':provider_state' => $message->providerState !== null ? json_encode($message->providerState) : null,
         ]);
     }
 
@@ -53,7 +54,7 @@ final class SqliteMemory implements ConversationMemoryInterface
     public function getHistory(): array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT role, content, tool_calls_json, tool_call_id, name
+            'SELECT role, content, tool_calls_json, tool_call_id, name, provider_state_json
              FROM messages WHERE conversation_id = :cid ORDER BY id ASC'
         );
         $stmt->execute([':cid' => $this->conversationId]);
@@ -72,6 +73,9 @@ final class SqliteMemory implements ConversationMemoryInterface
                 toolCalls:  $toolCalls,
                 toolCallId: $row['tool_call_id'],
                 name:       $row['name'],
+                providerState: isset($row['provider_state_json']) && $row['provider_state_json'] !== null
+                    ? json_decode($row['provider_state_json'], true)
+                    : null,
             );
         }, $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }
@@ -93,9 +97,18 @@ final class SqliteMemory implements ConversationMemoryInterface
                 tool_calls_json TEXT,
                 tool_call_id    TEXT,
                 name            TEXT,
+                provider_state_json TEXT,
                 created_at      DATETIME DEFAULT CURRENT_TIMESTAMP
             )
         ');
         $this->pdo->exec('CREATE INDEX IF NOT EXISTS idx_cid ON messages (conversation_id)');
+
+        // A database created before T7b lacks this column; CREATE TABLE IF NOT EXISTS above does not add it to
+        // an existing table, so it is added here, idempotently, for data that predates this field.
+        try {
+            $this->pdo->exec('ALTER TABLE messages ADD COLUMN provider_state_json TEXT');
+        } catch (\PDOException) {
+            // Column already exists.
+        }
     }
 }

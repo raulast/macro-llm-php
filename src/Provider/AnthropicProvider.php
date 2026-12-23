@@ -174,16 +174,29 @@ class AnthropicProvider extends AbstractProvider
         $toolCalls = [];
         $structuredOutput = false;
         $reasoning = null;
+        $reasoningBlocks = [];
 
         foreach ($providerResponse['content'] ?? [] as $block) {
             if ($block['type'] === 'text') {
                 $content = ($content ?? '') . $block['text'];
             }
 
-            // `redacted_thinking` carries no text (encrypted data only) and is ignored here; T7b re-sends it
-            // opaquely. An empty `thinking` string (summary/omitted per display settings) is also ignored.
-            if ($block['type'] === 'thinking' && ($block['thinking'] ?? '') !== '') {
-                $reasoning = ($reasoning ?? '') . $block['thinking'];
+            // An empty `thinking` string (summary/omitted per display settings) is not exposed as reasoning text,
+            // but the block itself is still kept in $reasoningBlocks (T7b): the tool-use rule requires resending
+            // every thinking/redacted_thinking block unchanged, even one Claude chose to summarize away.
+            if ($block['type'] === 'thinking') {
+                if (($block['thinking'] ?? '') !== '') {
+                    $reasoning = ($reasoning ?? '') . $block['thinking'];
+                }
+                $reasoningBlocks[] = [
+                    'type' => 'thinking',
+                    'thinking' => $block['thinking'] ?? '',
+                    'signature' => $block['signature'] ?? '',
+                ];
+            }
+
+            if ($block['type'] === 'redacted_thinking') {
+                $reasoningBlocks[] = ['type' => 'redacted_thinking', 'data' => $block['data'] ?? ''];
             }
 
             if ($block['type'] === 'tool_use') {
@@ -230,6 +243,7 @@ class AnthropicProvider extends AbstractProvider
             usage: $usage,
             extra: $extra,
             reasoning: $reasoning,
+            providerState: $reasoningBlocks !== [] ? ['anthropic' => $reasoningBlocks] : null,
         );
     }
 
@@ -261,12 +275,23 @@ class AnthropicProvider extends AbstractProvider
         // content_block_start event: the start of a tool_use block carries id + name, no arguments yet.
         if (($data['type'] ?? '') === 'content_block_start') {
             $block = $data['content_block'] ?? [];
+            $blockIndex = $data['index'] ?? 0;
+
             if (($block['type'] ?? '') === 'tool_use') {
-                $blockIndex = $data['index'] ?? 0;
                 $id = $block['id'] ?? null;
                 $name = $block['name'] ?? null;
                 return new StreamChunk(delta: '', index: $index, toolCallDeltas: [new ToolCallDelta(index: $blockIndex, id: $id, name: $name)]);
             }
+
+            // thinking (text streamed via deltas below) and redacted_thinking (arrives whole, here) — T7b.
+            if (($block['type'] ?? '') === 'thinking' || ($block['type'] ?? '') === 'redacted_thinking') {
+                return new StreamChunk(
+                    delta: '',
+                    index: $index,
+                    providerStateFragment: ['anthropicStart' => ['index' => $blockIndex, 'block' => $block]],
+                );
+            }
+
             return null;
         }
 
@@ -280,12 +305,23 @@ class AnthropicProvider extends AbstractProvider
 
             if (($data['delta']['type'] ?? '') === 'thinking_delta') {
                 $thinking = $data['delta']['thinking'] ?? '';
-                return new StreamChunk(delta: '', index: $index, reasoningDelta: $thinking);
+                $blockIndex = $data['index'] ?? 0;
+                return new StreamChunk(
+                    delta: '',
+                    index: $index,
+                    reasoningDelta: $thinking,
+                    providerStateFragment: ['anthropicThinkingDelta' => ['index' => $blockIndex, 'text' => $thinking]],
+                );
             }
 
-            // signature_delta is T7b's concern (reasoning-state preservation); nothing to report here.
             if (($data['delta']['type'] ?? '') === 'signature_delta') {
-                return null;
+                $blockIndex = $data['index'] ?? 0;
+                $signature = $data['delta']['signature'] ?? '';
+                return new StreamChunk(
+                    delta: '',
+                    index: $index,
+                    providerStateFragment: ['anthropicSignatureDelta' => ['index' => $blockIndex, 'signature' => $signature]],
+                );
             }
 
             $text = $data['delta']['text'] ?? '';
@@ -371,9 +407,18 @@ class AnthropicProvider extends AbstractProvider
             ];
         }
 
-        // Assistant with tool calls
-        if ($message->role === Role::Assistant && count($message->toolCalls) > 0) {
+        // Assistant message carrying reasoning state and/or tool calls. The tool-use rule (L20) requires the
+        // thinking/redacted_thinking blocks FIRST, unmodified, in original order — before text or tool_use.
+        $anthropicState = $message->providerState['anthropic'] ?? null;
+        if ($message->role === Role::Assistant && ($anthropicState !== null || count($message->toolCalls) > 0)) {
             $content = [];
+
+            foreach ($anthropicState ?? [] as $block) {
+                $content[] = $block['type'] === 'redacted_thinking'
+                    ? ['type' => 'redacted_thinking', 'data' => $block['data']]
+                    : ['type' => 'thinking', 'thinking' => $block['thinking'], 'signature' => $block['signature']];
+            }
+
             if ($message->content !== null) {
                 $content[] = ['type' => 'text', 'text' => $message->content];
             }

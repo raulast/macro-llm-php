@@ -170,6 +170,9 @@ final class GeminiProvider extends AbstractProvider implements
         $content = null;
         $toolCalls = [];
         $reasoning = null;
+        $textSignature = null;
+        $functionCallSignatures = [];
+        $functionCallPosition = 0;
 
         foreach ($parts as $part) {
             if (isset($part['text']) && ($part['thought'] ?? false) === true) {
@@ -179,6 +182,9 @@ final class GeminiProvider extends AbstractProvider implements
 
             if (isset($part['text'])) {
                 $content = ($content ?? '') . $part['text'];
+                if (isset($part['thoughtSignature'])) {
+                    $textSignature = $part['thoughtSignature'];
+                }
             }
 
             if (isset($part['functionCall'])) {
@@ -187,8 +193,17 @@ final class GeminiProvider extends AbstractProvider implements
                     name: $part['functionCall']['name'],
                     arguments: $part['functionCall']['args'] ?? [],
                 );
+                // Position here matches $toolCalls's index: both increment once per functionCall part, in order.
+                if (isset($part['thoughtSignature'])) {
+                    $functionCallSignatures[$functionCallPosition] = $part['thoughtSignature'];
+                }
+                $functionCallPosition++;
             }
         }
+
+        $geminiState = ($functionCallSignatures !== [] || $textSignature !== null)
+            ? ['gemini' => ['functionCalls' => $functionCallSignatures, 'text' => $textSignature]]
+            : null;
 
         $finishReason = $this->mapFinishReason($candidate['finishReason'] ?? 'STOP');
 
@@ -211,6 +226,7 @@ final class GeminiProvider extends AbstractProvider implements
             usage: $usage,
             extra: $extra,
             reasoning: $reasoning,
+            providerState: $geminiState,
         );
     }
 
@@ -237,6 +253,7 @@ final class GeminiProvider extends AbstractProvider implements
         $text = '';
         $reasoningText = '';
         $toolCallDelta = null;
+        $providerStateFragment = null;
 
         // Gemini sends the whole function call in one part, args already decoded. Each SSE event carries a
         // distinct $index (assigned by the caller, one per chunk), so `$index` combined with the part's
@@ -249,18 +266,25 @@ final class GeminiProvider extends AbstractProvider implements
 
             if (isset($part['text'])) {
                 $text .= $part['text'];
+                if (isset($part['thoughtSignature'])) {
+                    $providerStateFragment = ['geminiTextSignature' => $part['thoughtSignature']];
+                }
             }
 
             if (isset($part['functionCall'])) {
                 $fc = $part['functionCall'];
                 $name = $fc['name'] ?? '';
                 $args = is_array($fc['args'] ?? null) ? $fc['args'] : [];
+                $rawIndex = $index * 1000 + $position;
                 $toolCallDelta = new ToolCallDelta(
-                    index: $index * 1000 + $position,
+                    index: $rawIndex,
                     id: $fc['id'] ?? null,
                     name: $name,
                     argumentsDelta: json_encode($args) ?: '',
                 );
+                if (isset($part['thoughtSignature'])) {
+                    $providerStateFragment = ['geminiFunctionCallSignature' => ['index' => $rawIndex, 'signature' => $part['thoughtSignature']]];
+                }
             }
         }
 
@@ -288,6 +312,7 @@ final class GeminiProvider extends AbstractProvider implements
             toolCallDeltas: $toolCallDelta === null ? [] : [$toolCallDelta],
             usage: $usage,
             reasoningDelta: $reasoningText,
+            providerStateFragment: $providerStateFragment,
         );
     }
 
@@ -413,18 +438,37 @@ final class GeminiProvider extends AbstractProvider implements
             ];
         }
 
-        // Assistant with tool calls
+        // Assistant with tool calls. A thoughtSignature (T7b) must be resent exactly, attached to the same part
+        // it arrived on: sibling to functionCall for a tool call, alongside the text part otherwise.
         if ($message->role === Role::Assistant && count($message->toolCalls) > 0) {
+            $geminiState = $message->providerState['gemini'] ?? null;
             $parts = [];
             if ($message->content !== null) {
-                $parts[] = ['text' => $message->content];
+                $textPart = ['text' => $message->content];
+                if (($geminiState['text'] ?? null) !== null) {
+                    $textPart['thoughtSignature'] = $geminiState['text'];
+                }
+                $parts[] = $textPart;
             }
-            foreach ($message->toolCalls as $tc) {
+            foreach ($message->toolCalls as $i => $tc) {
                 // Cast to object so an empty array serializes as {} not [].
                 // Gemini's API requires a JSON object for the args field.
-                $parts[] = ['functionCall' => ['name' => $tc->name, 'args' => (object) $tc->arguments]];
+                $fcPart = ['functionCall' => ['name' => $tc->name, 'args' => (object) $tc->arguments]];
+                if (isset($geminiState['functionCalls'][$i])) {
+                    $fcPart['thoughtSignature'] = $geminiState['functionCalls'][$i];
+                }
+                $parts[] = $fcPart;
             }
             return ['role' => 'model', 'parts' => $parts];
+        }
+
+        // Assistant text-only turn that still carries a thoughtSignature (T7b) — no tool calls, but the signature
+        // must still travel if it was issued.
+        if ($message->role === Role::Assistant && isset($message->providerState['gemini']['text'])) {
+            return ['role' => 'model', 'parts' => [[
+                'text' => $message->content ?? '',
+                'thoughtSignature' => $message->providerState['gemini']['text'],
+            ]]];
         }
 
         // Multimodal user message (ContentPart[])

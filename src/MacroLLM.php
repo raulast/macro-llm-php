@@ -274,6 +274,8 @@ final class MacroLLM
         $finished = false;
         // One accumulator per stream, never held on the provider instance: see StreamAccumulator's docblock.
         $toolCalls = new \MacroLLM\Message\StreamAccumulator();
+        // One accumulator per stream, same reasoning as the one above (T7b).
+        $providerStateAcc = new \MacroLLM\Message\ProviderStateAccumulator();
         // Usage arrives on whichever event a provider attaches it to: OpenAI-compatible puts the whole thing on
         // one final chunk, Anthropic splits input (message_start) from output (message_delta). Each non-zero side
         // is kept independently so a later partial event never erases an earlier one.
@@ -314,6 +316,24 @@ final class MacroLLM
                 $chunk = $providerInstance->parseStreamEvent($line, $index);
                 foreach ($chunk?->toolCallDeltas ?? [] as $tc) {
                     $toolCalls->fragment($tc->index, $tc->id, $tc->name, $tc->argumentsDelta);
+                }
+                if ($chunk?->providerStateFragment !== null) {
+                    $f = $chunk->providerStateFragment;
+                    if (isset($f['anthropicStart'])) {
+                        $providerStateAcc->anthropicStart($f['anthropicStart']['index'], $f['anthropicStart']['block']);
+                    }
+                    if (isset($f['anthropicThinkingDelta'])) {
+                        $providerStateAcc->anthropicThinkingDelta($f['anthropicThinkingDelta']['index'], $f['anthropicThinkingDelta']['text']);
+                    }
+                    if (isset($f['anthropicSignatureDelta'])) {
+                        $providerStateAcc->anthropicSignatureDelta($f['anthropicSignatureDelta']['index'], $f['anthropicSignatureDelta']['signature']);
+                    }
+                    if (isset($f['geminiFunctionCallSignature'])) {
+                        $providerStateAcc->geminiFunctionCallSignature($f['geminiFunctionCallSignature']['index'], $f['geminiFunctionCallSignature']['signature']);
+                    }
+                    if (isset($f['geminiTextSignature'])) {
+                        $providerStateAcc->geminiTextSignature($f['geminiTextSignature']);
+                    }
                 }
                 if ($chunk?->usage !== null) {
                     $sawUsage = true;
@@ -366,6 +386,7 @@ final class MacroLLM
                     ? new Usage($usagePromptTokens, $usageCompletionTokens, $usagePromptTokens + $usageCompletionTokens)
                     : new Usage(),
                 reasoning: $reasoning !== '' ? $reasoning : null,
+                providerState: $providerStateAcc->toProviderState(),
             ))->withProviderName($answeredBy);
             $cost = $this->costCalculator->forResponse($answeredBy, $streamModel, $finalResponse->usage);
             $finalResponse = $finalResponse->withCost($cost);

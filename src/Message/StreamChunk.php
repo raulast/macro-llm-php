@@ -30,5 +30,16 @@ final class StreamChunk
         public readonly array $toolResults = [],
         /** Reasoning text fragment carried by this event; separate from `delta` so it never mixes with content. */
         public readonly string $reasoningDelta = '',
+        /**
+         * One fragment of provider reasoning state (T7b), folded into a {@see ProviderStateAccumulator} by the
+         * caller. Known shapes: `['anthropicStart' => ['index' => int, 'block' => array]]`,
+         * `['anthropicThinkingDelta' => ['index' => int, 'text' => string]]`,
+         * `['anthropicSignatureDelta' => ['index' => int, 'signature' => string]]`,
+         * `['geminiFunctionCallSignature' => ['index' => int, 'signature' => string]]`,
+         * `['geminiTextSignature' => string]`.
+         *
+         * @var array<string, mixed>|null
+         */
+        public readonly ?array $providerStateFragment = null,
     ) {}
 }

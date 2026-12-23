@@ -187,7 +187,7 @@ final class Agent
     private function recordAssistantResponse(InternalResponse $response): void
     {
         $this->config->memory->append(
-            InternalMessage::assistant($response->content, $response->toolCalls)
+            InternalMessage::assistant($response->content, $response->toolCalls, $response->providerState)
         );
     }
 
@@ -219,9 +219,10 @@ final class Agent
             throw new MaxToolIterationsException($iterations, $response);
         }
 
-        // Append assistant message (with tool calls) to request first
+        // Append assistant message (with tool calls) to request first. The provider's reasoning state (T7b)
+        // travels with it, so the next turn re-sends it unchanged.
         $request = $request->appended(
-            InternalMessage::assistant($response->content, $response->toolCalls)
+            InternalMessage::assistant($response->content, $response->toolCalls, $response->providerState)
         );
 
         // Execute each tool call using the scoped tool map, not the global registry.

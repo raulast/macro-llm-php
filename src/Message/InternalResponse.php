@@ -17,6 +17,8 @@ final class InternalResponse
      *                                           caller who needs to know where an answer came from can ask.
      * @param Cost|null             $cost Set by MacroLLM after the response, from the provider name it attaches and
      *                                    the model used. Null when the provider/model is not in the price table.
+     * @param array<string, mixed>|null $providerState Opaque provider-family-scoped reasoning state to carry onto
+     *                                    the assistant InternalMessage the caller appends (see InternalMessage).
      */
     public function __construct(
         public readonly ?string $content,
@@ -27,6 +29,7 @@ final class InternalResponse
         public readonly ?string $providerName = null,
         public readonly ?Cost $cost = null,
         public readonly ?string $reasoning = null,
+        public readonly ?array $providerState = null,
     ) {}
 
     /** The same response, attributed to the provider that produced it. */
@@ -41,6 +44,7 @@ final class InternalResponse
             providerName: $providerName,
             cost: $this->cost,
             reasoning: $this->reasoning,
+            providerState: $this->providerState,
         );
     }
 
@@ -56,6 +60,7 @@ final class InternalResponse
             providerName: $this->providerName,
             cost: $cost,
             reasoning: $this->reasoning,
+            providerState: $this->providerState,
         );
     }
 

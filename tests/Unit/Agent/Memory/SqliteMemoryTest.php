@@ -247,4 +247,52 @@ final class SqliteMemoryTest extends TestCase
         $this->assertFileExists($this->dbPath);
         $this->assertSame([], $memory->getHistory());
     }
+
+    // ── provider reasoning state (T7b) ───────────────────────────────────────
+
+    public function test_assistant_provider_state_round_trips_through_sqlite(): void
+    {
+        $providerState = [
+            'anthropic' => [
+                ['type' => 'thinking', 'thinking' => 'let me think', 'signature' => 'sig-1'],
+                ['type' => 'redacted_thinking', 'data' => 'enc-data'],
+            ],
+        ];
+
+        $memory = $this->memory();
+        $memory->append(InternalMessage::assistant(null, [new ToolCall('tc_1', 'get_weather', [])], $providerState));
+
+        $this->assertSame($providerState, $this->memory()->getHistory()[0]->providerState);
+    }
+
+    public function test_a_message_without_provider_state_round_trips_as_null(): void
+    {
+        $memory = $this->memory();
+        $memory->append(InternalMessage::user('plain'));
+
+        $this->assertNull($this->memory()->getHistory()[0]->providerState);
+    }
+
+    public function test_a_database_created_before_provider_state_existed_still_loads(): void
+    {
+        // Pre-T7b schema: no provider_state_json column at all.
+        $pdo = new \PDO('sqlite:' . $this->dbPath);
+        $pdo->exec('CREATE TABLE messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT,
+            tool_calls_json TEXT,
+            tool_call_id TEXT,
+            name TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )');
+        $pdo->exec("INSERT INTO messages (conversation_id, role, content) VALUES ('conv-1', 'assistant', 'hi')");
+        unset($pdo);
+
+        $history = $this->memory()->getHistory();
+
+        $this->assertSame('hi', $history[0]->content);
+        $this->assertNull($history[0]->providerState);
+    }
 }
