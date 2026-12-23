@@ -69,6 +69,7 @@ They are documented here so the full surface is discoverable from one place.
 | `AudioRequest` | `MacroLLM\Message` | Text-to-speech input: text, voice, instructions, format, model |
 | `AudioResponse` | `MacroLLM\Message` | Raw binary audio plus format, with `store(string $path)` |
 | `TranscriptionRequest` | `MacroLLM\Message` | Speech-to-text input: file path, optional language and model |
+| `TranslationRequest` | `MacroLLM\Message` | Speech translation input: file path, optional target language, source language hint, and model |
 | `TranscriptionResponse` | `MacroLLM\Message` | Transcribed text plus optional diarization segments |
 | `RerankingRequest` | `MacroLLM\Message` | Query plus candidate documents, optional limit and model |
 | `RerankingResponse` | `MacroLLM\Message` | Ranked results with a `first()` helper |

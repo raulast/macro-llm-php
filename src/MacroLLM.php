@@ -338,6 +338,24 @@ final class MacroLLM
     }
 
     /**
+     * Translate audio to text in another language.
+     * The provider must implement TranslationProviderInterface.
+     */
+    public function translate(
+        \MacroLLM\Message\TranslationRequest $request,
+        ?string $provider = null,
+    ): \MacroLLM\Message\TranscriptionResponse {
+        $name     = $provider ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+        $instance = $this->providers->get($name);
+
+        if (!$instance instanceof \MacroLLM\Contract\TranslationProviderInterface) {
+            throw new \RuntimeException("Provider '{$name}' does not support translation. Use a provider that implements TranslationProviderInterface.");
+        }
+
+        return $instance->translate($request);
+    }
+
+    /**
      * Rerank a list of documents by relevance to a query.
      * The provider must implement RerankingProviderInterface.
      */

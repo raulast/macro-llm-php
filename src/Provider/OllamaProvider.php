@@ -7,6 +7,7 @@ namespace MacroLLM\Provider;
 use MacroLLM\Contract\AudioProviderInterface;
 use MacroLLM\Contract\DecisionProviderInterface;
 use MacroLLM\Contract\EmbeddingProviderInterface;
+use MacroLLM\Contract\TranslationProviderInterface;
 use MacroLLM\Decision\Answer;
 use MacroLLM\Decision\DecisionRequest;
 use MacroLLM\Decision\DecisionResponse;
@@ -15,8 +16,9 @@ use MacroLLM\Message\AudioRequest;
 use MacroLLM\Message\AudioResponse;
 use MacroLLM\Message\TranscriptionRequest;
 use MacroLLM\Message\TranscriptionResponse;
+use MacroLLM\Message\TranslationRequest;
 
-final class OllamaProvider extends OpenAICompatibleProvider implements AudioProviderInterface, DecisionProviderInterface, EmbeddingProviderInterface
+final class OllamaProvider extends OpenAICompatibleProvider implements AudioProviderInterface, DecisionProviderInterface, EmbeddingProviderInterface, TranslationProviderInterface
 {
     use OpenAICapabilitiesTrait;
 
@@ -140,6 +142,29 @@ final class OllamaProvider extends OpenAICompatibleProvider implements AudioProv
 
         $data = $this->httpClient($this->config->timeout ?? 120)
             ->postMultipart('audio/transcriptions', $multipart);
+
+        return new TranscriptionResponse($data['text'] ?? '');
+    }
+
+    /**
+     * `POST /v1/audio/translations`, wire contract measured live (L10). Same multipart shape as
+     * transcribe(), plus an optional `to_language`; Ollama rejects `to_language` on transcriptions.
+     */
+    public function translate(TranslationRequest $request): TranscriptionResponse
+    {
+        $multipart = [
+            ['name' => 'model', 'contents' => $request->model ?? $this->config->defaultModel],
+            ['name' => 'file', 'contents' => fn () => fopen($request->filePath, 'r'), 'filename' => basename($request->filePath)],
+        ];
+        if ($request->language !== null) {
+            $multipart[] = ['name' => 'language', 'contents' => $request->language];
+        }
+        if ($request->toLanguage !== null) {
+            $multipart[] = ['name' => 'to_language', 'contents' => $request->toLanguage];
+        }
+
+        $data = $this->httpClient($this->config->timeout ?? 120)
+            ->postMultipart('audio/translations', $multipart);
 
         return new TranscriptionResponse($data['text'] ?? '');
     }

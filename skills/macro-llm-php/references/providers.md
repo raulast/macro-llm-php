@@ -101,6 +101,7 @@ Non-chat capabilities are implemented by dedicated classes, because chat provide
 - STT: `POST /v1/audio/transcriptions`, multipart `model`/`file`/optional `language`. `model` falls back to `ProviderConfig::defaultModel`, never OpenAI's `whisper-1`.
 - TTS: `POST /v1/audio/speech`, JSON `model`/`input`/optional `voice`/`response_format`. `model` falls back to `defaultModel`, never `tts-1`. `voice` is only sent when the request sets one — Ollama 400s on OpenAI's default `alloy`; phonon voices include Alba, Aldo, Alicia, Azucena, Borja, Candela, Celia, Danae, Guillermo, Iker, Izan, Jimena, Lalo, Leonel, Lucía-Sol, Marcos, Nerea, Nico, Noa, Nuno, Rebeca, Regina, Ulises, Ximena, Yael, or `default`.
 - Only `wav` and `pcm` are supported `AudioRequest` formats; omitting `format` reports `wav`. Any other format (`mp3`, `opus`, `aac`, `flac`, ...) throws `UnsupportedAudioFormatException` before any request is sent — see `exceptions.md`.
+- Speech translation: `OllamaProvider` also implements `TranslationProviderInterface`: `$llm->translate(new TranslationRequest('/path.wav', toLanguage: 'fr', model: 'lfm3-omni:latest'), provider: 'ollama')->text`. `POST /v1/audio/translations`, multipart `model`/`file`/optional `language`/optional `to_language`. Measured live (L10): Ollama translates to any `to_language` (en/fr/pt/de verified), defaulting to English when omitted; `to_language` is rejected with HTTP 400 on `/v1/audio/transcriptions`.
 
 ## Failover
 
