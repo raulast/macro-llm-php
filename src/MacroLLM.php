@@ -25,6 +25,8 @@ use MacroLLM\Observability\NullObserver;
 use MacroLLM\Observability\Observation;
 use MacroLLM\Observability\ObserverInterface;
 use MacroLLM\Orchestration\Orchestrator;
+use MacroLLM\Pricing\CostCalculator;
+use MacroLLM\Pricing\PriceTable;
 use MacroLLM\Provider\FailoverPolicy;
 use MacroLLM\Provider\ProviderFactory;
 use MacroLLM\Registry\ProviderRegistry;
@@ -36,6 +38,7 @@ final class MacroLLM
     private readonly ToolRegistry $tools;
     private readonly SkillRegistry $skills;
     private readonly ObserverInterface $observer;
+    private readonly CostCalculator $costCalculator;
 
     public function __construct(
         private readonly Config $config,
@@ -53,16 +56,18 @@ final class MacroLLM
          */
         private readonly ?\Closure $httpHandlerFactory = null,
         ?ObserverInterface $observer = null,
+        ?PriceTable $priceTable = null,
     ) {
         $this->tools = $tools ?? new ToolRegistry();
         $this->skills = $skills ?? new SkillRegistry($this->tools);
         $this->observer = $observer ?? new NullObserver();
+        $this->costCalculator = new CostCalculator($priceTable ?? PriceTable::defaults()->withOverrides($config->pricing()));
     }
 
     /**
      * Standalone bootstrap without a DI container.
      */
-    public static function standalone(Config $config, ?ObserverInterface $observer = null): self
+    public static function standalone(Config $config, ?ObserverInterface $observer = null, ?PriceTable $priceTable = null): self
     {
         $tools = new ToolRegistry();
         $skills = new SkillRegistry($tools);
@@ -77,7 +82,7 @@ final class MacroLLM
             }
         }
 
-        return new self($config, $providers, $tools, $skills, observer: $observer);
+        return new self($config, $providers, $tools, $skills, observer: $observer, priceTable: $priceTable);
     }
 
     /** Observer failures never break the call: every `observe()` is wrapped here (L7). */
@@ -169,8 +174,10 @@ final class MacroLLM
                     ))->post($instance->endpointPath(), $payload));
 
                     $response = $instance->toResponse($data)->withProviderName($name);
+                    $cost = $this->costCalculator->forResponse($name, $model, $response->usage);
+                    $response = $response->withCost($cost);
                     $durationMs = (microtime(true) - $start) * 1000;
-                    $this->emit(Observation::response($requestId, $name, $model, $durationMs, $response->usage, $response->finishReason->value));
+                    $this->emit(Observation::response($requestId, $name, $model, $durationMs, $response->usage, $response->finishReason->value, ['cost' => $cost]));
 
                     return $response;
                 } catch (\Throwable $e) {
@@ -320,8 +327,10 @@ final class MacroLLM
                 toolCalls: $toolCalls->toolCalls(),
                 usage: new Usage(),
             ))->withProviderName($answeredBy);
+            $cost = $this->costCalculator->forResponse($answeredBy, $streamModel, $finalResponse->usage);
+            $finalResponse = $finalResponse->withCost($cost);
             $durationMs = (microtime(true) - $streamStart) * 1000;
-            $this->emit(Observation::response($requestId, $answeredBy, $streamModel, $durationMs, $finalResponse->usage, $finalResponse->finishReason->value));
+            $this->emit(Observation::response($requestId, $answeredBy, $streamModel, $durationMs, $finalResponse->usage, $finalResponse->finishReason->value, ['cost' => $cost]));
             yield new StreamChunk(delta: '', index: $index, finished: true, response: $finalResponse);
             return;
         }

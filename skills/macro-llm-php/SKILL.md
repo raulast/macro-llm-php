@@ -87,6 +87,11 @@ other container: bind the client in your container and inject it — no Laravel 
 | `SummarizeOldestStrategy` | `MacroLLM\Context\SummarizeOldestStrategy` | Opt-in context strategy: summarizes the dropped prefix with one LLM call instead of discarding it |
 | `EstimatingTokenCounter` | `MacroLLM\Context\EstimatingTokenCounter` | Default token counter: chars/4 estimate, no tokenizer dependency |
 | `ContextOverflowException` | `MacroLLM\Exception\ContextOverflowException` | Thrown when even the protected minimum does not fit the context budget |
+| `Cost` | `MacroLLM\Pricing\Cost` | USD cost of one request: `inputCost`, `outputCost`, `total`, `priceAsOf`, `isUpperBound` |
+| `ModelPrice` | `MacroLLM\Pricing\ModelPrice` | Per-1M-token rate for one provider/model, with an optional tier threshold and an optional dated rate change |
+| `PriceTable` | `MacroLLM\Pricing\PriceTable` | Looks up the `ModelPrice` effective for a provider/model at a given moment; `defaults()`, `withOverrides()`, `withPrice()` |
+| `DefaultPrices` | `MacroLLM\Pricing\DefaultPrices` | The embedded price data, its `AS_OF` date and source URLs |
+| `CostCalculator` | `MacroLLM\Pricing\CostCalculator` | Turns a response's `Usage` into a `Cost`; local providers cost 0, unknown models return null |
 
 ## When to use which reference
 
@@ -107,6 +112,7 @@ other container: bind the client in your container and inject it — no Laravel 
 | `decisions.md` | Typed questions to a decision-capable model (`decide()`): `Question::choice()`/`score()`/`noul()`, validation limits, and why these models reject plain chat. |
 | `invariants.md` | Non-negotiable package behavior and contracts you must not break when extending or debugging. |
 | `observability.md` | PSR-3 logging and the `ObserverInterface` events: the event table, correlation, the never-break guarantee, and PSR-3/callback examples. |
+| `cost.md` | Pricing a request: the embedded price table and its `AS_OF` date, tier rules, local-provider/unknown-model handling, the cached-input caveat, config overrides, and `Agent::lastRunCost()`. |
 
 ## Inline recipes
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MacroLLM\Message;
 
+use MacroLLM\Pricing\Cost;
 use MacroLLM\Tool\ToolCall;
 
 final class InternalResponse
@@ -14,6 +15,8 @@ final class InternalResponse
      * @param string|null           $providerName Which provider produced this response. With a failover chain
      *                                           configured it is NOT necessarily the one that was requested, and a
      *                                           caller who needs to know where an answer came from can ask.
+     * @param Cost|null             $cost Set by MacroLLM after the response, from the provider name it attaches and
+     *                                    the model used. Null when the provider/model is not in the price table.
      */
     public function __construct(
         public readonly ?string $content,
@@ -22,6 +25,7 @@ final class InternalResponse
         public readonly Usage $usage = new Usage(),
         public readonly array $extra = [],
         public readonly ?string $providerName = null,
+        public readonly ?Cost $cost = null,
     ) {}
 
     /** The same response, attributed to the provider that produced it. */
@@ -34,6 +38,21 @@ final class InternalResponse
             usage: $this->usage,
             extra: $this->extra,
             providerName: $providerName,
+            cost: $this->cost,
+        );
+    }
+
+    /** The same response, carrying its priced cost. */
+    public function withCost(?Cost $cost): self
+    {
+        return new self(
+            content: $this->content,
+            finishReason: $this->finishReason,
+            toolCalls: $this->toolCalls,
+            usage: $this->usage,
+            extra: $this->extra,
+            providerName: $this->providerName,
+            cost: $cost,
         );
     }
 

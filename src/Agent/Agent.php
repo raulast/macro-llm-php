@@ -10,6 +10,7 @@ use MacroLLM\MacroLLM;
 use MacroLLM\Observability\NullObserver;
 use MacroLLM\Observability\Observation;
 use MacroLLM\Observability\ObserverInterface;
+use MacroLLM\Pricing\Cost;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\InternalResponse;
@@ -25,6 +26,9 @@ use MacroLLM\Tool\ToolResult;
 final class Agent
 {
     private readonly ObserverInterface $observer;
+
+    /** Run total of the most recent {@see run()} or {@see stream()} call; null if any turn's cost was unknown. */
+    private ?Cost $lastRunCost = null;
 
     public function __construct(
         private readonly MacroLLM $llm,
@@ -55,11 +59,14 @@ final class Agent
         $request = $this->buildInitialRequest($input, array_values($toolMap));
         $iterations = 0;
         $stepIteration = 0;
+        $runCost = Cost::zero(\MacroLLM\Pricing\DefaultPrices::AS_OF);
+        $runCostUnknown = false;
 
         do {
             $stepIteration++;
 
             $response = $this->llm->chat($this->fitForSending($request), $providerName);
+            [$runCost, $runCostUnknown] = $this->accumulateCost($runCost, $runCostUnknown, $response->cost);
 
             $this->recordAssistantResponse($response);
 
@@ -70,11 +77,38 @@ final class Agent
                     response: $response,
                 ));
 
+                $this->lastRunCost = $runCostUnknown ? null : $runCost;
+
                 return $response;
             }
 
             $request = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations);
         } while (true);
+    }
+
+    /** The run total across every model turn of the most recent {@see run()} or {@see stream()} call. */
+    public function lastRunCost(): ?Cost
+    {
+        return $this->lastRunCost;
+    }
+
+    /**
+     * Adds a turn's cost to the running total. A partial sum would mislead (it would look like a complete run
+     * total while silently omitting a turn), so once any turn's cost is unknown the whole run total stays null.
+     *
+     * @return array{Cost, bool}
+     */
+    private function accumulateCost(Cost $runCost, bool $unknown, ?Cost $turnCost): array
+    {
+        if ($unknown) {
+            return [$runCost, true];
+        }
+
+        if ($turnCost === null) {
+            return [$runCost, true];
+        }
+
+        return [$runCost->plus($turnCost), false];
     }
 
     /**
@@ -97,6 +131,8 @@ final class Agent
         $request = $this->buildInitialRequest($input, array_values($toolMap));
         $iterations = 0;
         $stepIteration = 0;
+        $runCost = Cost::zero(\MacroLLM\Pricing\DefaultPrices::AS_OF);
+        $runCostUnknown = false;
 
         do {
             $stepIteration++;
@@ -111,6 +147,8 @@ final class Agent
                 yield $chunk;
             }
 
+            [$runCost, $runCostUnknown] = $this->accumulateCost($runCost, $runCostUnknown, $response->cost);
+
             $this->recordAssistantResponse($response);
 
             if (!$response->hasToolCalls()) {
@@ -119,6 +157,8 @@ final class Agent
                     iteration: $stepIteration,
                     response: $response,
                 ));
+
+                $this->lastRunCost = $runCostUnknown ? null : $runCost;
 
                 yield new StreamChunk(delta: '', index: 0, finished: true, response: $response);
 

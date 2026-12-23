@@ -6,7 +6,11 @@ namespace MacroLLM\Config;
 
 final class Config
 {
-    /** @param array<string, ProviderConfig> $providers */
+    /**
+     * @param array<string, ProviderConfig> $providers
+     * @param array<string, array<string, array{input: float, output: float, prompt_tokens_above?: int, tier_input?: float, tier_output?: float}>> $pricing
+     *        Overrides/adds entries to the embedded price table, keyed provider => model.
+     */
     public function __construct(
         private array $providers = [],
         private ?string $defaultProvider = null,
@@ -14,6 +18,7 @@ final class Config
         private int $retries = 0,
         private int $retryDelayMs = 500,
         private int $maxToolIterations = 10,
+        private array $pricing = [],
     ) {}
 
     public function defaultProvider(): ?string
@@ -46,6 +51,12 @@ final class Config
         return $this->maxToolIterations;
     }
 
+    /** @return array<string, array<string, array{input: float, output: float, prompt_tokens_above?: int, tier_input?: float, tier_output?: float}>> */
+    public function pricing(): array
+    {
+        return $this->pricing;
+    }
+
     public function get(string $key): mixed
     {
         $value = $this->resolveKey($key);
@@ -74,6 +85,7 @@ final class Config
             retries: $override->retries !== 0 ? $override->retries : $this->retries,
             retryDelayMs: $override->retryDelayMs !== 500 ? $override->retryDelayMs : $this->retryDelayMs,
             maxToolIterations: $override->maxToolIterations !== 10 ? $override->maxToolIterations : $this->maxToolIterations,
+            pricing: $override->pricing !== [] ? array_merge($this->pricing, $override->pricing) : $this->pricing,
         );
     }
 
@@ -108,6 +120,7 @@ final class Config
             retries: $data['retries'] ?? 0,
             retryDelayMs: $data['retry_delay_ms'] ?? 500,
             maxToolIterations: $data['max_tool_iterations'] ?? 10,
+            pricing: is_array($data['pricing'] ?? null) ? $data['pricing'] : [],
         );
     }
 
