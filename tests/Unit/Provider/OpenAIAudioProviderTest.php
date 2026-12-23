@@ -12,6 +12,7 @@ use MacroLLM\Config\ProviderConfig;
 use MacroLLM\Exception\ProviderRequestException;
 use MacroLLM\Message\AudioRequest;
 use MacroLLM\Message\MediaFile;
+use MacroLLM\Message\MediaPolicy;
 use MacroLLM\Message\TranscriptionRequest;
 use MacroLLM\Provider\OpenAIAudioProvider;
 use MacroLLM\Tests\TestCase;
@@ -29,12 +30,6 @@ final class OpenAIAudioProviderTest extends TestCase
      * @param  list<Response|callable>  $queue
      * @param  History  $history
      */
-    protected function tearDown(): void
-    {
-        MediaFile::setHttpHandlerFactoryForTesting(null);
-        parent::tearDown();
-    }
-
     private function makeProvider(array $queue, array &$history = [], ?int $retries = null): OpenAIAudioProvider
     {
         $stack = HandlerStack::create(new MockHandler($queue));
@@ -180,7 +175,7 @@ final class OpenAIAudioProviderTest extends TestCase
         $fetchHistory = [];
         $fetchStack = HandlerStack::create(new MockHandler([new Response(200, ['Content-Type' => 'audio/wav'], 'URL-AUDIO-BYTES')]));
         $fetchStack->push(Middleware::history($fetchHistory));
-        MediaFile::setHttpHandlerFactoryForTesting(fn () => $fetchStack);
+        $policy = MediaPolicy::default()->withHttpHandlerFactory(fn () => $fetchStack)->withDnsResolver(fn () => ['93.184.216.34']);
 
         $history = [];
         $provider = $this->makeProvider(
@@ -189,7 +184,7 @@ final class OpenAIAudioProviderTest extends TestCase
             retries: 1,
         );
 
-        $response = $provider->transcribe(TranscriptionRequest::from('http://files.test/a.wav'));
+        $response = $provider->transcribe(TranscriptionRequest::from('http://files.test/a.wav', policy: $policy));
 
         $this->assertSame('transcript', $response->text);
         $this->assertCount(2, $history);

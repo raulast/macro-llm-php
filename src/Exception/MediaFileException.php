@@ -59,6 +59,14 @@ final class MediaFileException extends MacroLLMException
         ));
     }
 
+    public static function privateNetworkBlocked(string $host): self
+    {
+        return new self(sprintf(
+            'MediaFile refused to fetch host "%s": it resolves to a private or reserved network address, which is blocked by default to prevent SSRF. Pass a MediaPolicy with allowPrivateNetworks: true to allow it.',
+            $host,
+        ));
+    }
+
     public static function ambiguousBase64(): self
     {
         return new self('MediaFile input decodes as base64 but its MIME type could not be sniffed. Pass $mimeType explicitly.');

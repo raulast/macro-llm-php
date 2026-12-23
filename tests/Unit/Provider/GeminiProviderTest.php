@@ -15,6 +15,7 @@ use MacroLLM\Message\FinishReason;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\MediaFile;
+use MacroLLM\Message\MediaPolicy;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Provider\GeminiProvider;
 use MacroLLM\Tests\TestCase;
@@ -282,18 +283,18 @@ class GeminiProviderTest extends TestCase
 
     public function testToPayloadImageMediaFromUrlFetchesClientSideInsteadOfFileData(): void
     {
-        MediaFile::setHttpHandlerFactoryForTesting(fn () => \GuzzleHttp\HandlerStack::create(
-            new \GuzzleHttp\Handler\MockHandler([new \GuzzleHttp\Psr7\Response(200, ['Content-Type' => 'image/png'], 'pngbytes')]),
-        ));
+        $policy = MediaPolicy::default()
+            ->withHttpHandlerFactory(fn () => \GuzzleHttp\HandlerStack::create(
+                new \GuzzleHttp\Handler\MockHandler([new \GuzzleHttp\Psr7\Response(200, ['Content-Type' => 'image/png'], 'pngbytes')]),
+            ))
+            ->withDnsResolver(fn () => ['93.184.216.34']);
 
         $provider = $this->makeProvider();
         $request = new InternalRequest([
-            InternalMessage::userWithParts(ContentPart::image(MediaFile::fromUrl('https://example.com/a.png'))),
+            InternalMessage::userWithParts(ContentPart::image(MediaFile::fromUrl('https://example.com/a.png', policy: $policy))),
         ]);
 
         $parts = $provider->toPayload($request)['contents'][0]['parts'];
-
-        MediaFile::setHttpHandlerFactoryForTesting(null);
 
         $this->assertArrayHasKey('inlineData', $parts[0]);
         $this->assertArrayNotHasKey('fileData', $parts[0]);

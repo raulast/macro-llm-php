@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MacroLLM\Tests\Unit\Message;
 
 use MacroLLM\Message\MediaFile;
+use MacroLLM\Message\MediaPolicy;
 use MacroLLM\Message\TranslationRequest;
 use MacroLLM\Tests\TestCase;
 
@@ -35,8 +36,10 @@ final class TranslationRequestTest extends TestCase
         rename($tmp, $path);
         file_put_contents($path, 'AUDIO');
 
+        $policy = MediaPolicy::default()->withAllowedPathRoots([sys_get_temp_dir()]);
+
         try {
-            $request = TranslationRequest::from($path, toLanguage: 'fr');
+            $request = TranslationRequest::from($path, toLanguage: 'fr', policy: $policy);
 
             $this->assertSame($path, $request->filePath);
             $this->assertSame('fr', $request->toLanguage);

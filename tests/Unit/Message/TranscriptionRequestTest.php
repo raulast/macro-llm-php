@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MacroLLM\Tests\Unit\Message;
 
 use MacroLLM\Message\MediaFile;
+use MacroLLM\Message\MediaPolicy;
 use MacroLLM\Message\TranscriptionRequest;
 use MacroLLM\Tests\TestCase;
 
@@ -36,8 +37,10 @@ final class TranscriptionRequestTest extends TestCase
         rename($tmp, $path);
         file_put_contents($path, 'AUDIO');
 
+        $policy = MediaPolicy::default()->withAllowedPathRoots([sys_get_temp_dir()]);
+
         try {
-            $request = TranscriptionRequest::from($path, language: 'es', model: 'm');
+            $request = TranscriptionRequest::from($path, language: 'es', model: 'm', policy: $policy);
 
             $this->assertSame($path, $request->filePath);
             $this->assertSame('es', $request->language);

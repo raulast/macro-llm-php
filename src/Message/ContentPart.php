@@ -41,17 +41,17 @@ final class ContentPart
      * An image carried as a {@see MediaFile}. Each provider decides whether to send it as a URL or
      * base64 depending on what it accepts on the wire.
      */
-    public static function image(MediaFile|string $file): self
+    public static function image(MediaFile|string $file, ?MediaPolicy $policy = null): self
     {
-        return new self(ContentPartType::ImageMedia, '', media: is_string($file) ? MediaFile::from($file) : $file);
+        return new self(ContentPartType::ImageMedia, '', media: is_string($file) ? MediaFile::from($file, policy: $policy) : $file);
     }
 
     /**
      * Audio carried as a {@see MediaFile}. Every provider that supports audio input sends it as
      * base64; a provider with no audio mapping throws before sending.
      */
-    public static function audio(MediaFile|string $file): self
+    public static function audio(MediaFile|string $file, ?MediaPolicy $policy = null): self
     {
-        return new self(ContentPartType::Audio, '', media: is_string($file) ? MediaFile::from($file) : $file);
+        return new self(ContentPartType::Audio, '', media: is_string($file) ? MediaFile::from($file, policy: $policy) : $file);
     }
 }

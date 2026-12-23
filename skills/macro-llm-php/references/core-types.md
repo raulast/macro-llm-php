@@ -125,27 +125,75 @@ whatever each provider needs on the wire:
 - `MediaFile::fromPath(string $path, ?string $mimeType = null)` — local file; mime guessed
   from the extension when omitted.
 - `MediaFile::fromBase64(string $base64, string $mimeType)` — raw base64, no data URI prefix.
-- `MediaFile::fromUrl(string $url, ?string $mimeType = null, int $maxBytes = 20_971_520)` —
+- `MediaFile::fromUrl(string $url, ?string $mimeType = null, int $maxBytes = 20_971_520, ?MediaPolicy $policy = null)` —
   `http`/`https` only. **Lazy**: nothing is fetched until `base64()`/`bytes()` is called, and
-  the fetch is cached. The fetch uses a 10s connect / 30s total timeout, follows at most 3
-  redirects (http/https only), enforces `$maxBytes` via `Content-Length` and the actual bytes
-  read, and throws `MediaFileException` on a non-2xx response, a disallowed scheme, or an
-  oversized body.
-- `MediaFile::from(string $input, ?string $mimeType = null)` — auto-detects, in order: a
-  `data:<mime>;base64,<payload>` URI, an `http(s)://` URL, any other `scheme://` (rejected),
-  an existing readable file path, then strict base64 (mime given or sniffed from magic bytes;
-  otherwise an exception asking for `$mimeType`).
+  the fetch is cached (raw bytes, not a second base64 copy). The fetch uses a 10s connect / 30s
+  total timeout, follows at most 3 redirects, enforces `$maxBytes` via `Content-Length` and the
+  actual bytes read, and throws `MediaFileException` on a non-2xx response, a disallowed scheme,
+  or an oversized body. `$maxBytes` passed here wins over `$policy->maxBytes`; omit it to use the
+  policy's limit.
+- `MediaFile::from(string $input, ?string $mimeType = null, ?MediaPolicy $policy = null)` —
+  auto-detects, in order: a `data:<mime>;base64,<payload>` URI, an `http(s)://` URL, any other
+  `scheme://` (rejected), a local file path (**only** when it resolves under one of
+  `$policy->allowedPathRoots`; with the default policy a string is never read from the
+  filesystem here), then strict base64 (mime given or sniffed from magic bytes; otherwise an
+  exception asking for `$mimeType`). `MediaFile::fromPath()` is unaffected — it is explicit
+  intent and never needs a root.
 
-Used in chat via `ContentPart::image(MediaFile|string $file)` and
-`ContentPart::audio(MediaFile|string $file)` (a string argument is passed through
-`MediaFile::from()`).
+### MediaPolicy (SSRF and local-file-read guard, S10)
 
-`TranscriptionRequest::from(MediaFile|string $file, ?string $language = null, ?string $model = null)`
-and `TranslationRequest::from(MediaFile|string $file, ?string $toLanguage = null, ?string $language = null, ?string $model = null)`
-accept the same unified input as chat; a string goes through `MediaFile::from()`. The old
-constructors (`new TranscriptionRequest($path, ...)`, `new TranslationRequest($path, ...)`)
-still work unchanged. `$request->filePath` stays populated for a path-based `MediaFile` and is
-`''` for base64/URL input; `$request->media()` always returns the `MediaFile` to transcribe or
+Every call that may fetch a URL or read a local path from a string takes an optional
+`?MediaPolicy $policy = null` (`MediaFile::fromUrl()`, `MediaFile::from()`,
+`ContentPart::image()`/`audio()`, `TranscriptionRequest::from()`, `TranslationRequest::from()`).
+`MediaPolicy` is immutable (`final`, `readonly` properties) and there is no global/static policy —
+every call site decides its own.
+
+```php
+use MacroLLM\Message\MediaPolicy;
+
+MediaPolicy::default(); // allowPrivateNetworks: false, allowedPathRoots: [], maxBytes: 20 MB
+
+$policy = MediaPolicy::default()
+    ->withAllowPrivateNetworks(true)   // opt in to fetching 127.x, 10.x, 192.168.x, etc. (e.g. a local test server)
+    ->withAllowedPathRoots(['/var/app/uploads'])
+    ->withMaxBytes(5 * 1024 * 1024);
+```
+
+**SSRF (default: blocked).** When `fromUrl()`/`from()` fetches a URL, the host is resolved
+(A and AAAA records; an IP literal is used directly) and every resolved address is checked
+against the private/reserved ranges: `0.0.0.0/8`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`,
+`192.168.0.0/16`, `169.254.0.0/16` (includes the cloud metadata address `169.254.169.254`),
+`100.64.0.0/10`, `::1`, `::`, `fc00::/7`, `fe80::/10`, and an IPv4-mapped IPv6 address
+(`::ffff:0:0/96`) whose mapped address is itself blocked. If **any** resolved address is
+blocked, the fetch is rejected with a `MediaFileException` naming the host and pointing at
+`allowPrivateNetworks`. The connection is pinned to the validated IP (`CURLOPT_RESOLVE`) to
+close a DNS-rebinding window between the check and the request, and **every redirect hop** is
+re-validated the same way via Guzzle's `allow_redirects.on_redirect` — a redirect to a private
+address, or to a non-http(s) scheme, aborts the fetch. Set `allowPrivateNetworks: true` to
+fetch from a local/private service on purpose (e.g. `http://127.0.0.1:8768/file.wav` against a
+local Ollama).
+
+**Local path reads (default: none).** `MediaFile::from(string)` only treats its argument as a
+file path when the resolved real path (symlinks followed) falls under one of
+`$policy->allowedPathRoots` (prefix match on the root's own real path plus a path separator, so
+`/var/app-evil` never matches an allowed root `/var/app`, and `..` traversal or a symlink
+escaping the root is rejected). With the default policy (no roots), `from()` never touches the
+filesystem for a string argument and falls through to the base64 branch, ending in the same
+"neither an http(s) URL, an existing file path, nor valid base64" error whether the path exists
+or not — it never reveals which. `MediaFile::fromPath()` stays unrestricted: calling it directly
+is explicit intent and does not need `allowedPathRoots`.
+
+Used in chat via `ContentPart::image(MediaFile|string $file, ?MediaPolicy $policy = null)` and
+`ContentPart::audio(MediaFile|string $file, ?MediaPolicy $policy = null)` (a string argument is
+passed through `MediaFile::from($file, policy: $policy)`).
+
+`TranscriptionRequest::from(MediaFile|string $file, ?string $language = null, ?string $model = null, ?MediaPolicy $policy = null)`
+and `TranslationRequest::from(MediaFile|string $file, ?string $toLanguage = null, ?string $language = null, ?string $model = null, ?MediaPolicy $policy = null)`
+accept the same unified input as chat; a string goes through `MediaFile::from($file, policy: $policy)`
+— they never check the filesystem themselves. The old constructors
+(`new TranscriptionRequest($path, ...)`, `new TranslationRequest($path, ...)`) still work
+unchanged. `$request->filePath` stays populated for a path-based `MediaFile` and is `''` for
+base64/URL input; `$request->media()` always returns the `MediaFile` to transcribe or
 translate, regardless of how the request was built:
 
 ```php

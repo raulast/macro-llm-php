@@ -11,6 +11,7 @@ use GuzzleHttp\Psr7\Response;
 use MacroLLM\Config\Config;
 use MacroLLM\Exception\ProviderRequestException;
 use MacroLLM\Message\MediaFile;
+use MacroLLM\Message\MediaPolicy;
 use MacroLLM\Message\TranslationRequest;
 use MacroLLM\Provider\OllamaProvider;
 use MacroLLM\Tests\TestCase;
@@ -20,11 +21,6 @@ use MacroLLM\Tests\TestCase;
  */
 final class OllamaTranslationTest extends TestCase
 {
-    protected function tearDown(): void
-    {
-        MediaFile::setHttpHandlerFactoryForTesting(null);
-        parent::tearDown();
-    }
 
     /** @param list<Response> $queue @param array<int, mixed> $history */
     private function makeProvider(array $queue, array &$history = [], ?string $apiKey = null, ?int $retries = null): OllamaProvider
@@ -159,7 +155,7 @@ final class OllamaTranslationTest extends TestCase
         $fetchHistory = [];
         $fetchStack = HandlerStack::create(new MockHandler([new Response(200, ['Content-Type' => 'audio/wav'], 'URL-AUDIO-BYTES')]));
         $fetchStack->push(Middleware::history($fetchHistory));
-        MediaFile::setHttpHandlerFactoryForTesting(fn () => $fetchStack);
+        $policy = MediaPolicy::default()->withHttpHandlerFactory(fn () => $fetchStack)->withDnsResolver(fn () => ['93.184.216.34']);
 
         $history = [];
         $provider = $this->makeProvider(
@@ -168,7 +164,7 @@ final class OllamaTranslationTest extends TestCase
             retries: 1,
         );
 
-        $response = $provider->translate(TranslationRequest::from('http://files.test/a.wav', toLanguage: 'fr'));
+        $response = $provider->translate(TranslationRequest::from('http://files.test/a.wav', toLanguage: 'fr', policy: $policy));
 
         $this->assertSame('Bonjour', $response->text);
         $this->assertCount(2, $history, 'the configured retry must reach the provider transport');

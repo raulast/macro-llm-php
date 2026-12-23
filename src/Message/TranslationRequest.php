@@ -23,9 +23,10 @@ final class TranslationRequest
         ?string $toLanguage = null,
         ?string $language = null,
         ?string $model = null,
+        ?MediaPolicy $policy = null,
     ): self {
-        $filePath = is_string($file) && is_file($file) && is_readable($file) ? $file : '';
-        $media    = $file instanceof MediaFile ? $file : MediaFile::from($file);
+        $media    = $file instanceof MediaFile ? $file : MediaFile::from($file, policy: $policy);
+        $filePath = $media->localPath() ?? '';
 
         return new self($filePath, $toLanguage, $language, $model, $media);
     }

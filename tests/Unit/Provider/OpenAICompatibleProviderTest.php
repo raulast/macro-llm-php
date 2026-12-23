@@ -16,6 +16,7 @@ use MacroLLM\Message\FinishReason;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\MediaFile;
+use MacroLLM\Message\MediaPolicy;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Provider\AzureOpenAIProvider;
 use MacroLLM\Provider\DeepSeekProvider;
@@ -309,15 +310,38 @@ class OpenAICompatibleProviderTest extends TestCase
 
     public function testToPayloadOllamaAlwaysSendsImageAsBase64EvenFromUrl(): void
     {
+        $policy = MediaPolicy::default()
+            ->withHttpHandlerFactory(fn () => \GuzzleHttp\HandlerStack::create(
+                new \GuzzleHttp\Handler\MockHandler([new \GuzzleHttp\Psr7\Response(200, ['Content-Type' => 'image/png'], 'pngbytes')]),
+            ))
+            ->withDnsResolver(fn () => ['93.184.216.34']);
+        $media = MediaFile::fromUrl('https://example.com/a.png', policy: $policy);
+
         $provider = new OllamaProvider(new ProviderConfig(apiKey: null, defaultModel: 'lfm3-omni:latest'));
         $request = new InternalRequest([
-            InternalMessage::userWithParts(ContentPart::image(MediaFile::fromBase64(base64_encode('pngbytes'), 'image/png'))),
+            InternalMessage::userWithParts(ContentPart::image($media)),
         ]);
 
         $content = $provider->toPayload($request)['messages'][0]['content'];
 
         $this->assertSame('image_url', $content[0]['type']);
         $this->assertSame('data:image/png;base64,' . base64_encode('pngbytes'), $content[0]['image_url']['url']);
+        $this->assertStringStartsWith('data:', $content[0]['image_url']['url']);
+        $this->assertStringNotContainsString('https://', $content[0]['image_url']['url']);
+    }
+
+    public function testToPayloadNonOllamaProviderPassesUrlThrough(): void
+    {
+        $provider = $this->makeProvider();
+        $media = MediaFile::fromUrl('https://example.com/a.png');
+        $request = new InternalRequest([
+            InternalMessage::userWithParts(ContentPart::image($media)),
+        ]);
+
+        $content = $provider->toPayload($request)['messages'][0]['content'];
+
+        $this->assertSame('image_url', $content[0]['type']);
+        $this->assertSame('https://example.com/a.png', $content[0]['image_url']['url']);
     }
 
     // ── toPayload: ResponseFormat ──────────────────────────────────────────

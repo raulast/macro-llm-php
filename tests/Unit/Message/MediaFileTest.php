@@ -9,6 +9,7 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Response;
 use MacroLLM\Exception\MediaFileException;
 use MacroLLM\Message\MediaFile;
+use MacroLLM\Message\MediaPolicy;
 use PHPUnit\Framework\TestCase;
 
 final class MediaFileTest extends TestCase
@@ -23,16 +24,17 @@ final class MediaFileTest extends TestCase
 
     protected function tearDown(): void
     {
-        MediaFile::setHttpHandlerFactoryForTesting(null);
         array_map('unlink', glob($this->tmpDir . '/*'));
         rmdir($this->tmpDir);
     }
 
-    private function mockStack(array $queue): \Closure
+    private function publicPolicy(array $queue): MediaPolicy
     {
         $stack = HandlerStack::create(new MockHandler($queue));
 
-        return fn () => $stack;
+        return MediaPolicy::default()
+            ->withHttpHandlerFactory(fn () => $stack)
+            ->withDnsResolver(fn () => ['93.184.216.34']);
     }
 
     // --- fromPath ---
@@ -74,6 +76,16 @@ final class MediaFileTest extends TestCase
 
         $media = MediaFile::fromPath($path, 'application/custom');
         self::assertSame('application/custom', $media->mimeType());
+    }
+
+    public function test_from_path_is_unaffected_by_allowed_path_roots(): void
+    {
+        $path = $this->tmpDir . '/a.wav';
+        file_put_contents($path, 'AUDIO');
+
+        // fromPath() is explicit intent: allowed even though $path is not under any configured root.
+        $media = MediaFile::fromPath($path);
+        self::assertSame('AUDIO', $media->bytes());
     }
 
     // --- fromBase64 ---
@@ -123,11 +135,13 @@ final class MediaFileTest extends TestCase
 
     public function test_from_url_does_not_fetch_at_construction(): void
     {
-        MediaFile::setHttpHandlerFactoryForTesting(function (): void {
+        $policy = MediaPolicy::default()->withHttpHandlerFactory(function (): void {
             self::fail('No HTTP request should be made at construction time.');
+        })->withDnsResolver(function (): void {
+            self::fail('No DNS resolution should happen at construction time.');
         });
 
-        MediaFile::fromUrl('https://example.com/a.wav');
+        MediaFile::fromUrl('https://example.com/a.wav', policy: $policy);
 
         self::assertTrue(true); // reached without the failing handler firing
     }
@@ -135,15 +149,14 @@ final class MediaFileTest extends TestCase
     public function test_from_url_fetches_exactly_once_across_two_base64_calls(): void
     {
         $calls = 0;
-        $stack = HandlerStack::create(new MockHandler([
+        $policy = $this->publicPolicy([
             function () use (&$calls) {
                 $calls++;
                 return new Response(200, ['Content-Type' => 'audio/wav'], 'wavbytes');
             },
-        ]));
-        MediaFile::setHttpHandlerFactoryForTesting(fn () => $stack);
+        ]);
 
-        $media = MediaFile::fromUrl('https://example.com/a.wav');
+        $media = MediaFile::fromUrl('https://example.com/a.wav', policy: $policy);
         $first  = $media->base64();
         $second = $media->base64();
 
@@ -152,13 +165,19 @@ final class MediaFileTest extends TestCase
         self::assertSame(1, $calls);
     }
 
+    public function test_bytes_does_not_redecode_a_cached_base64_for_url_source(): void
+    {
+        $policy = $this->publicPolicy([new Response(200, ['Content-Type' => 'audio/wav'], 'wavbytes')]);
+        $media  = MediaFile::fromUrl('https://example.com/a.wav', policy: $policy);
+
+        self::assertSame('wavbytes', $media->bytes());
+        self::assertSame(base64_encode('wavbytes'), $media->base64());
+    }
+
     public function test_from_url_non_2xx_response_throws(): void
     {
-        MediaFile::setHttpHandlerFactoryForTesting($this->mockStack([
-            new Response(404, [], 'not found'),
-        ]));
-
-        $media = MediaFile::fromUrl('https://example.com/missing.wav');
+        $policy = $this->publicPolicy([new Response(404, [], 'not found')]);
+        $media = MediaFile::fromUrl('https://example.com/missing.wav', policy: $policy);
 
         $this->expectException(MediaFileException::class);
         $this->expectExceptionMessage('https://example.com/missing.wav');
@@ -168,11 +187,8 @@ final class MediaFileTest extends TestCase
 
     public function test_from_url_too_large_via_content_length_header(): void
     {
-        MediaFile::setHttpHandlerFactoryForTesting($this->mockStack([
-            new Response(200, ['Content-Length' => '100'], 'x'),
-        ]));
-
-        $media = MediaFile::fromUrl('https://example.com/big.wav', maxBytes: 10);
+        $policy = $this->publicPolicy([new Response(200, ['Content-Length' => '100'], 'x')]);
+        $media = MediaFile::fromUrl('https://example.com/big.wav', maxBytes: 10, policy: $policy);
 
         $this->expectException(MediaFileException::class);
         $this->expectExceptionMessage('exceeds the 10 byte limit');
@@ -181,11 +197,8 @@ final class MediaFileTest extends TestCase
 
     public function test_from_url_too_large_via_actual_body_without_declared_length(): void
     {
-        MediaFile::setHttpHandlerFactoryForTesting($this->mockStack([
-            new Response(200, [], str_repeat('x', 1000)),
-        ]));
-
-        $media = MediaFile::fromUrl('https://example.com/big.wav', maxBytes: 10);
+        $policy = $this->publicPolicy([new Response(200, [], str_repeat('x', 1000))]);
+        $media = MediaFile::fromUrl('https://example.com/big.wav', maxBytes: 10, policy: $policy);
 
         $this->expectException(MediaFileException::class);
         $this->expectExceptionMessage('exceeds the 10 byte limit');
@@ -194,21 +207,15 @@ final class MediaFileTest extends TestCase
 
     public function test_from_url_mime_from_content_type_header(): void
     {
-        MediaFile::setHttpHandlerFactoryForTesting($this->mockStack([
-            new Response(200, ['Content-Type' => 'audio/mpeg; charset=binary'], 'mp3bytes'),
-        ]));
-
-        $media = MediaFile::fromUrl('https://example.com/a');
+        $policy = $this->publicPolicy([new Response(200, ['Content-Type' => 'audio/mpeg; charset=binary'], 'mp3bytes')]);
+        $media = MediaFile::fromUrl('https://example.com/a', policy: $policy);
         self::assertSame('audio/mpeg', $media->mimeType());
     }
 
     public function test_from_url_mime_from_extension_when_no_content_type(): void
     {
-        MediaFile::setHttpHandlerFactoryForTesting($this->mockStack([
-            new Response(200, [], 'wavbytes'),
-        ]));
-
-        $media = MediaFile::fromUrl('https://example.com/a.wav');
+        $policy = $this->publicPolicy([new Response(200, [], 'wavbytes')]);
+        $media = MediaFile::fromUrl('https://example.com/a.wav', policy: $policy);
         self::assertSame('audio/wav', $media->mimeType());
     }
 
@@ -216,6 +223,171 @@ final class MediaFileTest extends TestCase
     {
         $media = MediaFile::fromUrl('https://example.com/path/to/a.wav');
         self::assertSame('a.wav', $media->filename());
+    }
+
+    // --- SSRF: default policy blocks private/reserved networks ---
+
+    /** @return list<array{0: string}> */
+    public static function privateIpProvider(): array
+    {
+        return [
+            'loopback v4'          => ['127.0.0.1'],
+            'this-network'         => ['0.5.5.5'],
+            'rfc1918 10/8'         => ['10.1.2.3'],
+            'rfc1918 172.16/12'    => ['172.16.5.5'],
+            'rfc1918 192.168/16'   => ['192.168.1.1'],
+            'link-local v4'        => ['169.254.169.254'],
+            'cgnat 100.64/10'      => ['100.64.0.1'],
+            'loopback v6'          => ['::1'],
+            'unique-local v6'      => ['fc00::1'],
+            'link-local v6'        => ['fe80::1'],
+            'v4-mapped-v6 private' => ['::ffff:127.0.0.1'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('privateIpProvider')]
+    public function test_fetch_rejects_private_and_reserved_ip_by_default(string $ip): void
+    {
+        $policy = MediaPolicy::default()->withDnsResolver(fn () => [$ip]);
+        $media = MediaFile::fromUrl('http://blocked.test/a.wav', policy: $policy);
+
+        $this->expectException(MediaFileException::class);
+        $this->expectExceptionMessage('blocked.test');
+        $this->expectExceptionMessage('allowPrivateNetworks');
+        $media->base64();
+    }
+
+    public function test_fetch_rejects_hostname_with_one_public_and_one_private_address(): void
+    {
+        $policy = MediaPolicy::default()->withDnsResolver(fn () => ['93.184.216.34', '10.0.0.5']);
+        $media = MediaFile::fromUrl('http://mixed.test/a.wav', policy: $policy);
+
+        $this->expectException(MediaFileException::class);
+        $media->base64();
+    }
+
+    public function test_fetch_allows_private_ip_when_policy_opts_in(): void
+    {
+        $stack = HandlerStack::create(new MockHandler([new Response(200, [], 'ok')]));
+        $policy = MediaPolicy::default()
+            ->withAllowPrivateNetworks(true)
+            ->withDnsResolver(fn () => ['127.0.0.1'])
+            ->withHttpHandlerFactory(fn () => $stack);
+        $media = MediaFile::fromUrl('http://blocked.test/a.wav', policy: $policy);
+
+        self::assertSame('ok', $media->bytes());
+    }
+
+    public function test_fetch_allows_public_ip_by_default(): void
+    {
+        $stack = HandlerStack::create(new MockHandler([new Response(200, [], 'ok')]));
+        $policy = MediaPolicy::default()
+            ->withDnsResolver(fn () => ['93.184.216.34'])
+            ->withHttpHandlerFactory(fn () => $stack);
+        $media = MediaFile::fromUrl('http://example.test/a.wav', policy: $policy);
+
+        self::assertSame('ok', $media->bytes());
+    }
+
+    public function test_fetch_pins_the_connection_to_the_validated_ip(): void
+    {
+        $stack = HandlerStack::create(new MockHandler([
+            function (\Psr\Http\Message\RequestInterface $request, array $options) {
+                self::assertArrayHasKey('curl', $options);
+                self::assertArrayHasKey(CURLOPT_RESOLVE, $options['curl']);
+                self::assertSame(['pin.test:80:93.184.216.34'], $options['curl'][CURLOPT_RESOLVE]);
+
+                return new Response(200, [], 'ok');
+            },
+        ]));
+        $policy = MediaPolicy::default()
+            ->withDnsResolver(fn () => ['93.184.216.34'])
+            ->withHttpHandlerFactory(fn () => $stack);
+        $media = MediaFile::fromUrl('http://pin.test/a.wav', policy: $policy);
+
+        self::assertSame('ok', $media->bytes());
+    }
+
+    // --- SSRF: redirects re-validated per hop ---
+
+    public function test_redirect_to_private_ip_is_rejected_by_default(): void
+    {
+        $responses = [
+            new Response(302, ['Location' => 'http://evil.test/a.wav']),
+        ];
+        $stack = HandlerStack::create(new MockHandler($responses));
+        $policy = MediaPolicy::default()
+            ->withDnsResolver(function (string $host) {
+                return $host === 'evil.test' ? ['10.0.0.1'] : ['93.184.216.34'];
+            })
+            ->withHttpHandlerFactory(fn () => $stack);
+        $media = MediaFile::fromUrl('http://safe.test/a.wav', policy: $policy);
+
+        $this->expectException(MediaFileException::class);
+        $media->base64();
+    }
+
+    public function test_redirect_to_private_ip_is_allowed_when_policy_opts_in(): void
+    {
+        $responses = [
+            new Response(302, ['Location' => 'http://evil.test/a.wav']),
+            new Response(200, [], 'ok'),
+        ];
+        $stack = HandlerStack::create(new MockHandler($responses));
+        $policy = MediaPolicy::default()
+            ->withAllowPrivateNetworks(true)
+            ->withDnsResolver(function (string $host) {
+                return $host === 'evil.test' ? ['10.0.0.1'] : ['93.184.216.34'];
+            })
+            ->withHttpHandlerFactory(fn () => $stack);
+        $media = MediaFile::fromUrl('http://safe.test/a.wav', policy: $policy);
+
+        self::assertSame('ok', $media->bytes());
+    }
+
+    public function test_redirect_to_file_scheme_is_rejected(): void
+    {
+        $responses = [new Response(302, ['Location' => 'file:///etc/passwd'])];
+        $stack = HandlerStack::create(new MockHandler($responses));
+        $policy = MediaPolicy::default()
+            ->withDnsResolver(fn () => ['93.184.216.34'])
+            ->withHttpHandlerFactory(fn () => $stack);
+        $media = MediaFile::fromUrl('http://safe.test/a.wav', policy: $policy);
+
+        $this->expectException(MediaFileException::class);
+        $media->base64();
+    }
+
+    public function test_redirect_to_ftp_scheme_is_rejected(): void
+    {
+        $responses = [new Response(302, ['Location' => 'ftp://example.com/a.wav'])];
+        $stack = HandlerStack::create(new MockHandler($responses));
+        $policy = MediaPolicy::default()
+            ->withDnsResolver(fn () => ['93.184.216.34'])
+            ->withHttpHandlerFactory(fn () => $stack);
+        $media = MediaFile::fromUrl('http://safe.test/a.wav', policy: $policy);
+
+        $this->expectException(MediaFileException::class);
+        $media->base64();
+    }
+
+    public function test_fourth_redirect_hop_is_rejected(): void
+    {
+        $responses = [
+            new Response(302, ['Location' => 'http://safe.test/1']),
+            new Response(302, ['Location' => 'http://safe.test/2']),
+            new Response(302, ['Location' => 'http://safe.test/3']),
+            new Response(302, ['Location' => 'http://safe.test/4']),
+            new Response(200, [], 'ok'),
+        ];
+        $stack = HandlerStack::create(new MockHandler($responses));
+        $policy = MediaPolicy::default()
+            ->withDnsResolver(fn () => ['93.184.216.34'])
+            ->withHttpHandlerFactory(fn () => $stack);
+        $media = MediaFile::fromUrl('http://safe.test/0', policy: $policy);
+
+        $this->expectException(MediaFileException::class);
+        $media->bytes();
     }
 
     // --- from(): auto-detect ---
@@ -248,13 +420,127 @@ final class MediaFileTest extends TestCase
         MediaFile::from('file:///etc/passwd');
     }
 
+    public function test_from_with_default_policy_never_reads_a_readable_path(): void
+    {
+        $existing = $this->tmpDir . '/secret.wav';
+        file_put_contents($existing, 'SECRET');
+        $missing = $this->tmpDir . '/missing.wav';
+
+        $existingMessage = null;
+        try {
+            MediaFile::from($existing);
+        } catch (MediaFileException $e) {
+            $existingMessage = $e->getMessage();
+        }
+        $missingMessage = null;
+        try {
+            MediaFile::from($missing);
+        } catch (MediaFileException $e) {
+            $missingMessage = $e->getMessage();
+        }
+
+        self::assertNotNull($existingMessage);
+        self::assertNotNull($missingMessage);
+        self::assertStringContainsString('neither an http(s) URL', $existingMessage);
+        self::assertStringContainsString('neither an http(s) URL', $missingMessage);
+        // Same wording whether the path exists or not: no existence leak.
+        foreach (['readable', 'found'] as $leak) {
+            self::assertStringNotContainsStringIgnoringCase($leak, $existingMessage);
+            self::assertStringNotContainsStringIgnoringCase($leak, $missingMessage);
+        }
+    }
+
+    public function test_from_reads_path_inside_an_allowed_root(): void
+    {
+        $path = $this->tmpDir . '/a.wav';
+        file_put_contents($path, 'AUDIO');
+        $policy = MediaPolicy::default()->withAllowedPathRoots([$this->tmpDir]);
+
+        $media = MediaFile::from($path, policy: $policy);
+        self::assertSame('AUDIO', $media->bytes());
+        self::assertFalse($media->isUrl());
+    }
+
+    public function test_from_rejects_path_outside_any_allowed_root(): void
+    {
+        $other = sys_get_temp_dir() . '/mediafile-other-' . uniqid('', true);
+        mkdir($other);
+        $path = $other . '/a.wav';
+        file_put_contents($path, 'AUDIO');
+        $policy = MediaPolicy::default()->withAllowedPathRoots([$this->tmpDir]);
+
+        try {
+            $this->expectException(MediaFileException::class);
+            MediaFile::from($path, policy: $policy);
+        } finally {
+            unlink($path);
+            rmdir($other);
+        }
+    }
+
+    public function test_from_rejects_prefix_collision_directory(): void
+    {
+        $evilDir = rtrim($this->tmpDir, '/') . '-evil';
+        mkdir($evilDir);
+        $path = $evilDir . '/a.wav';
+        file_put_contents($path, 'AUDIO');
+        $policy = MediaPolicy::default()->withAllowedPathRoots([$this->tmpDir]);
+
+        try {
+            $this->expectException(MediaFileException::class);
+            MediaFile::from($path, policy: $policy);
+        } finally {
+            unlink($path);
+            rmdir($evilDir);
+        }
+    }
+
+    public function test_from_rejects_dot_dot_traversal_escaping_the_root(): void
+    {
+        $outside = sys_get_temp_dir() . '/mediafile-outside-' . uniqid('', true);
+        mkdir($outside);
+        $path = $outside . '/secret.wav';
+        file_put_contents($path, 'SECRET');
+        $traversal = $this->tmpDir . '/../' . basename($outside) . '/secret.wav';
+        $policy = MediaPolicy::default()->withAllowedPathRoots([$this->tmpDir]);
+
+        try {
+            $this->expectException(MediaFileException::class);
+            MediaFile::from($traversal, policy: $policy);
+        } finally {
+            unlink($path);
+            rmdir($outside);
+        }
+    }
+
+    public function test_from_rejects_symlink_escaping_the_root(): void
+    {
+        $outside = sys_get_temp_dir() . '/mediafile-link-target-' . uniqid('', true);
+        mkdir($outside);
+        $target = $outside . '/secret.wav';
+        file_put_contents($target, 'SECRET');
+        $link = $this->tmpDir . '/link.wav';
+        symlink($target, $link);
+        $policy = MediaPolicy::default()->withAllowedPathRoots([$this->tmpDir]);
+
+        try {
+            $this->expectException(MediaFileException::class);
+            MediaFile::from($link, policy: $policy);
+        } finally {
+            unlink($link);
+            unlink($target);
+            rmdir($outside);
+        }
+    }
+
     public function test_from_detects_existing_file_path_over_base64_lookalike(): void
     {
         // A filename that itself looks like valid base64 must still be treated as a path.
         $path = $this->tmpDir . '/YWJj.wav'; // "YWJj" decodes as base64 too
         file_put_contents($path, 'realwav');
+        $policy = MediaPolicy::default()->withAllowedPathRoots([$this->tmpDir]);
 
-        $media = MediaFile::from($path);
+        $media = MediaFile::from($path, policy: $policy);
         self::assertFalse($media->isUrl());
         self::assertSame('realwav', $media->bytes());
         self::assertSame('audio/wav', $media->mimeType());
