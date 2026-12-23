@@ -284,8 +284,11 @@ final class MacroLLM
         // Parse SSE events incrementally as they arrive. Every event this codebase sees carries exactly one
         // `data: ` line, but an event is still split into lines here (not assumed single-line) so a provider's
         // own blank-line framing never has to match this loop's expectations.
+        // `[DONE]` ends the read. The finish event does NOT: OpenAI-compatible servers (Ollama, seen live) send the
+        // usage on a separate event after finish_reason, and stopping at finish would drop it.
+        $done = false;
         foreach ($events as $event) {
-            if ($finished) {
+            if ($done) {
                 break;
             }
 
@@ -301,6 +304,7 @@ final class MacroLLM
 
                 if ($data === '[DONE]') {
                     $finished = true;
+                    $done = true;
                     break;
                 }
 

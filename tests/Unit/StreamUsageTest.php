@@ -138,6 +138,29 @@ final class StreamUsageTest extends TestCase
         $this->assertSame(['Hi'], array_values(array_map(fn (StreamChunk $c) => $c->delta, $textDeltas)));
     }
 
+    /**
+     * The exact sequence Ollama sends (seen live, 2026-12-23): finish_reason arrives on its own event, and the
+     * usage comes on a SEPARATE event after it, with empty choices. Reading must not stop at the finish event.
+     */
+    public function test_usage_on_a_separate_event_after_the_finish_event_is_still_read(): void
+    {
+        $sse = implode("\n\n", [
+            'data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":null}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+            'data: {"choices":[],"usage":{"prompt_tokens":19,"completion_tokens":12,"total_tokens":31}}',
+            'data: [DONE]',
+        ]) . "\n\n";
+
+        $config = Config::fromArray(['providers' => ['openai' => ['api_key' => 'k', 'default_model' => 'gpt-4o']]]);
+        $llm = $this->llmFor('openai', new OpenAIProvider($config->provider('openai')), [new Response(200, ['Content-Type' => 'text/event-stream'], $sse)]);
+        $response = $this->finalResponse($this->collect($llm));
+
+        $this->assertSame('Hi', $response->content);
+        $this->assertSame(19, $response->usage->promptTokens);
+        $this->assertSame(12, $response->usage->completionTokens);
+        $this->assertNotNull($response->cost);
+    }
+
     public function test_anthropic_stream_merges_input_usage_from_message_start_and_output_from_message_delta(): void
     {
         $sse = implode("\n\n", [
