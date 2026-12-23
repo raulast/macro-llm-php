@@ -7,6 +7,9 @@ namespace MacroLLM\Agent;
 use MacroLLM\Exception\MaxToolIterationsException;
 use MacroLLM\Exception\SkillToolConflictException;
 use MacroLLM\MacroLLM;
+use MacroLLM\Observability\NullObserver;
+use MacroLLM\Observability\Observation;
+use MacroLLM\Observability\ObserverInterface;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\InternalResponse;
@@ -21,10 +24,15 @@ use MacroLLM\Tool\ToolResult;
 
 final class Agent
 {
+    private readonly ObserverInterface $observer;
+
     public function __construct(
         private readonly MacroLLM $llm,
         private readonly AgentConfig $config,
-    ) {}
+        ?ObserverInterface $observer = null,
+    ) {
+        $this->observer = $observer ?? new NullObserver();
+    }
 
     /**
      * Run the agent with automatic tool-call loop.
@@ -170,6 +178,8 @@ final class Agent
                 iteration: $stepIteration,
                 toolCall: $toolCall,
             ));
+            $toolStart = microtime(true);
+            $outcome = 'ok';
 
             if (!isset($toolMap[$toolCall->name])) {
                 // Defense-in-depth: tool was not offered to this agent.
@@ -179,6 +189,7 @@ final class Agent
                     $toolCall->name,
                     "Tool '{$toolCall->name}' is not available to this agent.",
                 );
+                $outcome = 'denied';
             } else {
                 $definition = $toolMap[$toolCall->name];
 
@@ -189,6 +200,7 @@ final class Agent
 
                 if ($denial !== null) {
                     $toolResult = $denial;
+                    $outcome = 'denied';
                 } else {
                     try {
                         // The schema a tool declares is enforced BEFORE its callable runs. A schema the package
@@ -206,8 +218,10 @@ final class Agent
                             $toolCall->name,
                             'Invalid arguments: ' . $e->getMessage(),
                         );
+                        $outcome = 'error';
                     } catch (\Throwable $e) {
                         $toolResult = ToolResult::error($toolCall->id, $toolCall->name, $e->getMessage());
+                        $outcome = 'error';
                     }
                 }
             }
@@ -217,6 +231,13 @@ final class Agent
                 iteration: $stepIteration,
                 toolCall: $toolCall,
                 toolResult: $toolResult,
+            ));
+
+            $this->emit(Observation::toolCall(
+                bin2hex(random_bytes(8)),
+                $toolCall->name,
+                (microtime(true) - $toolStart) * 1000,
+                $outcome,
             ));
 
             $toolMessage = InternalMessage::tool($toolResult);
@@ -236,6 +257,17 @@ final class Agent
             ($this->config->onStep)($step);
         }
     }
+
+    /** Observer failures never break the run: every `observe()` is wrapped here (L7). */
+    private function emit(Observation $observation): void
+    {
+        try {
+            $this->observer->observe($observation);
+        } catch (\Throwable) {
+        }
+    }
+
+
 
     /**
      * Build the initial InternalRequest from user input.

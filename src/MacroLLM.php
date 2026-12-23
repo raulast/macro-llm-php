@@ -21,6 +21,9 @@ use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\InternalResponse;
 use MacroLLM\Message\StreamChunk;
 use MacroLLM\Message\Usage;
+use MacroLLM\Observability\NullObserver;
+use MacroLLM\Observability\Observation;
+use MacroLLM\Observability\ObserverInterface;
 use MacroLLM\Orchestration\Orchestrator;
 use MacroLLM\Provider\FailoverPolicy;
 use MacroLLM\Provider\ProviderFactory;
@@ -32,6 +35,7 @@ final class MacroLLM
 {
     private readonly ToolRegistry $tools;
     private readonly SkillRegistry $skills;
+    private readonly ObserverInterface $observer;
 
     public function __construct(
         private readonly Config $config,
@@ -48,15 +52,17 @@ final class MacroLLM
          * @var (\Closure(): callable)|null
          */
         private readonly ?\Closure $httpHandlerFactory = null,
+        ?ObserverInterface $observer = null,
     ) {
         $this->tools = $tools ?? new ToolRegistry();
         $this->skills = $skills ?? new SkillRegistry($this->tools);
+        $this->observer = $observer ?? new NullObserver();
     }
 
     /**
      * Standalone bootstrap without a DI container.
      */
-    public static function standalone(Config $config): self
+    public static function standalone(Config $config, ?ObserverInterface $observer = null): self
     {
         $tools = new ToolRegistry();
         $skills = new SkillRegistry($tools);
@@ -71,7 +77,21 @@ final class MacroLLM
             }
         }
 
-        return new self($config, $providers, $tools, $skills);
+        return new self($config, $providers, $tools, $skills, observer: $observer);
+    }
+
+    /** Observer failures never break the call: every `observe()` is wrapped here (L7). */
+    private function emit(Observation $observation): void
+    {
+        try {
+            $this->observer->observe($observation);
+        } catch (\Throwable) {
+        }
+    }
+
+    private static function newRequestId(): string
+    {
+        return bin2hex(random_bytes(8));
     }
 
     /**
@@ -90,24 +110,44 @@ final class MacroLLM
     public function chat(InternalRequest $request, ?string $provider = null): InternalResponse
     {
         $primary = $this->resolveProviderName($provider, $request);
+        $requestId = self::newRequestId();
 
         return $this->throughChain(
             $this->providerChain($primary),
             $request,
-            function (string $name, ProviderInterface $instance, Config $mergedConfig) use ($request): InternalResponse {
-                $payload = self::withProviderFields($name, $instance->toPayload($request), $mergedConfig);
+            function (string $name, ProviderInterface $instance, Config $mergedConfig) use ($request, $requestId): InternalResponse {
+                $model = $mergedConfig->provider($name)?->defaultModel;
+                $this->emit(Observation::request($requestId, $name, $model));
+                $start = microtime(true);
 
-                $data = $this->send($name, fn (): array => (new HttpClient(
-                    $instance->baseUrl(),
-                    $instance->headers(),
-                    $mergedConfig->timeout(),
-                    $mergedConfig->retries(),
-                    $mergedConfig->retryDelayMs(),
-                    $this->httpHandlerFactory !== null ? ($this->httpHandlerFactory)() : null,
-                ))->post($instance->endpointPath(), $payload));
+                try {
+                    $payload = self::withProviderFields($name, $instance->toPayload($request), $mergedConfig);
 
-                return $instance->toResponse($data)->withProviderName($name);
+                    $data = $this->send($name, fn (): array => (new HttpClient(
+                        $instance->baseUrl(),
+                        $instance->headers(),
+                        $mergedConfig->timeout(),
+                        $mergedConfig->retries(),
+                        $mergedConfig->retryDelayMs(),
+                        $this->httpHandlerFactory !== null ? ($this->httpHandlerFactory)() : null,
+                        connectTimeout: null,
+                        observer: $this->observer,
+                        requestId: $requestId,
+                        providerName: $name,
+                    ))->post($instance->endpointPath(), $payload));
+
+                    $response = $instance->toResponse($data)->withProviderName($name);
+                    $durationMs = (microtime(true) - $start) * 1000;
+                    $this->emit(Observation::response($requestId, $name, $model, $durationMs, $response->usage, $response->finishReason->value));
+
+                    return $response;
+                } catch (\Throwable $e) {
+                    $durationMs = (microtime(true) - $start) * 1000;
+                    $this->emit(Observation::error($requestId, $name, $model, $durationMs, $e));
+                    throw $e;
+                }
             },
+            $requestId
         );
     }
 
@@ -120,6 +160,8 @@ final class MacroLLM
     public function stream(InternalRequest $request, ?string $provider = null): Generator
     {
         $primary = $this->resolveProviderName($provider, $request);
+        $requestId = self::newRequestId();
+        $streamStart = microtime(true);
 
         if (!$this->providers->get($primary)->supportsStreaming()) {
             $response = $this->chat($request, $primary);
@@ -148,26 +190,41 @@ final class MacroLLM
 
         // The hop covers only the request that STARTS the stream. Once bytes are flowing, switching providers would
         // splice two different responses into one, which would be worse than the failure it hid.
-        $body = $this->throughChain(
-            $this->streamingChain($primary),
-            $request,
-            function (string $name, ProviderInterface $instance, Config $mergedConfig) use ($streamRequest, &$answeredBy): string {
-                $answeredBy = $name;
+        $streamModel = null;
 
-                $payload = self::withProviderFields($name, $instance->toPayload($streamRequest), $mergedConfig);
+        try {
+            $body = $this->throughChain(
+                $this->streamingChain($primary),
+                $request,
+                function (string $name, ProviderInterface $instance, Config $mergedConfig) use ($streamRequest, &$answeredBy, &$streamModel, $requestId): string {
+                    $answeredBy = $name;
+                    $streamModel = $mergedConfig->provider($name)?->defaultModel;
+                    $this->emit(Observation::request($requestId, $name, $streamModel));
 
-                return $this->send($name, fn (): string => (new HttpClient(
-                    $instance->baseUrl(),
-                    $instance->headers(),
-                    $mergedConfig->timeout(),
-                    $mergedConfig->retries(),
-                    $mergedConfig->retryDelayMs(),
-                    // The same `@internal` seam `chat()` passes. Its absence was why this path had no offline test
-                    // at all: without it every attempt is a real network call, so nothing could stub a stream.
-                    $this->httpHandlerFactory !== null ? ($this->httpHandlerFactory)() : null,
-                ))->stream($instance->endpointPath(), $payload));
-            },
-        );
+                    $payload = self::withProviderFields($name, $instance->toPayload($streamRequest), $mergedConfig);
+
+                    return $this->send($name, fn (): string => (new HttpClient(
+                        $instance->baseUrl(),
+                        $instance->headers(),
+                        $mergedConfig->timeout(),
+                        $mergedConfig->retries(),
+                        $mergedConfig->retryDelayMs(),
+                        // The same `@internal` seam `chat()` passes. Its absence was why this path had no offline test
+                        // at all: without it every attempt is a real network call, so nothing could stub a stream.
+                        $this->httpHandlerFactory !== null ? ($this->httpHandlerFactory)() : null,
+                        connectTimeout: null,
+                        observer: $this->observer,
+                        requestId: $requestId,
+                        providerName: $name,
+                    ))->stream($instance->endpointPath(), $payload));
+                },
+                $requestId
+            );
+        } catch (\Throwable $e) {
+            $durationMs = (microtime(true) - $streamStart) * 1000;
+            $this->emit(Observation::error($requestId, $answeredBy, $streamModel, $durationMs, $e));
+            throw $e;
+        }
 
         // Whoever answered parses the stream: with a chain configured, the provider that produced the bytes is not
         // necessarily the one that was requested.
@@ -231,11 +288,16 @@ final class MacroLLM
                 toolCalls: $toolCalls->toolCalls(),
                 usage: new Usage(),
             ))->withProviderName($answeredBy);
+            $durationMs = (microtime(true) - $streamStart) * 1000;
+            $this->emit(Observation::response($requestId, $answeredBy, $streamModel, $durationMs, $finalResponse->usage, $finalResponse->finishReason->value));
             yield new StreamChunk(delta: '', index: $index, finished: true, response: $finalResponse);
             return;
         }
 
-        throw new StreamInterruptedException($chunks);
+        $interrupted = new StreamInterruptedException($chunks);
+        $durationMs = (microtime(true) - $streamStart) * 1000;
+        $this->emit(Observation::error($requestId, $answeredBy, $streamModel, $durationMs, $interrupted));
+        throw $interrupted;
     }
 
     public function providers(): ProviderRegistry
@@ -260,7 +322,7 @@ final class MacroLLM
 
     public function agent(AgentConfig $config): Agent
     {
-        return new Agent($this, $config);
+        return new Agent($this, $config, $this->observer);
     }
 
     public function orchestrator(): Orchestrator
@@ -513,10 +575,11 @@ final class MacroLLM
         return $payload;
     }
 
-    private function throughChain(array $chain, InternalRequest $request, callable $attempt): mixed
+    private function throughChain(array $chain, InternalRequest $request, callable $attempt, ?string $requestId = null): mixed
     {
         $mergedConfig = $this->config->mergedWith($request->configOverride);
         $causes = [];
+        $previous = null;
 
         foreach ($chain as $name) {
             try {
@@ -526,6 +589,10 @@ final class MacroLLM
                 // number of hops fixes it.
                 $instance->headers();
 
+                if ($previous !== null && $requestId !== null) {
+                    $this->emit(Observation::failover($requestId, $previous['name'], $name, $previous['reason']));
+                }
+
                 return $attempt($name, $instance, $mergedConfig);
             } catch (MacroLLMException | \RuntimeException $e) {
                 if (count($chain) === 1 || !FailoverPolicy::isFailoverable($e)) {
@@ -533,6 +600,7 @@ final class MacroLLM
                 }
 
                 $causes[$name] = $e;
+                $previous = ['name' => $name, 'reason' => FailoverPolicy::reason($e)];
             }
         }
 

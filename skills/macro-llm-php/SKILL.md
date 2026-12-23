@@ -76,6 +76,12 @@ other container: bind the client in your container and inject it — no Laravel 
 | `AnthropicWireTemplate` | `MacroLLM\Testing\AnthropicWireTemplate` | The Messages API shape: content blocks, a `tool_use` block, arguments as a real array |
 | `GeminiWireTemplate` | `MacroLLM\Testing\GeminiWireTemplate` | The `generateContent` shape: `parts`, a `functionCall` part, `STOP` even for a call |
 | `CohereWireTemplate` | `MacroLLM\Testing\CohereWireTemplate` | The Chat v2 shape: content blocks, `message.tool_calls`, usage under `billed_units` |
+| `Observation` | `MacroLLM\Observability\Observation` | One observability event: `requestId`, `provider`, `model`, `durationMs`, `usage`, `outcome`, etc. |
+| `ObservationType` | `MacroLLM\Observability\ObservationType` | `Request`, `Response`, `ToolCall`, `Error`, `Retry`, `Failover` |
+| `NullObserver` | `MacroLLM\Observability\NullObserver` | Default observer: observes nothing |
+| `CallbackObserver` | `MacroLLM\Observability\CallbackObserver` | Forwards every `Observation` to a closure |
+| `LoggingObserver` | `MacroLLM\Observability\LoggingObserver` | Adapts observations to PSR-3 log calls |
+| `CompositeObserver` | `MacroLLM\Observability\CompositeObserver` | Fans one observation out to several observers |
 
 ## When to use which reference
 
@@ -94,6 +100,7 @@ other container: bind the client in your container and inject it — no Laravel 
 | `tool-approval.md` | Making a dangerous tool wait for a human: marking it, answering it, what each answer does, and how a raised decision resumes. |
 | `decisions.md` | Typed questions to a decision-capable model (`decide()`): `Question::choice()`/`score()`/`noul()`, validation limits, and why these models reject plain chat. |
 | `invariants.md` | Non-negotiable package behavior and contracts you must not break when extending or debugging. |
+| `observability.md` | PSR-3 logging and the `ObserverInterface` events: the event table, correlation, the never-break guarantee, and PSR-3/callback examples. |
 
 ## Inline recipes
 

@@ -8,6 +8,8 @@ use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\BadResponseException;
 use MacroLLM\Exception\ProviderRequestException;
+use MacroLLM\Observability\Observation;
+use MacroLLM\Observability\ObserverInterface;
 use Psr\Http\Message\ResponseInterface;
 
 final class HttpClient
@@ -28,6 +30,12 @@ final class HttpClient
         // caller identical to the pre-change client. A supplied value is forwarded verbatim;
         // no clamping and no derivation from $timeout (HC-1).
         ?int $connectTimeout = null,
+        // Observability seam (T3). Optional, appended last for the same reason as $connectTimeout: every
+        // existing positional caller keeps its meaning. When $observer is null, retries are silent, exactly as
+        // before this seam existed.
+        private readonly ?ObserverInterface $observer = null,
+        private readonly ?string $requestId = null,
+        private readonly ?string $providerName = null,
     ) {
         $config = [
             'base_uri' => rtrim($baseUrl, '/') . '/',
@@ -219,6 +227,20 @@ final class HttpClient
                 }
 
                 $delayMs = (int) ($this->retryDelayMs * (2 ** $attempt));
+
+                if ($this->observer !== null && $this->requestId !== null) {
+                    try {
+                        $this->observer->observe(Observation::retry(
+                            $this->requestId,
+                            $this->providerName ?? $this->baseUrl,
+                            $attempt + 1,
+                            $e instanceof ProviderRequestException ? (string) $e->getCode() : $e->getMessage(),
+                            (float) $delayMs,
+                        ));
+                    } catch (\Throwable) {
+                    }
+                }
+
                 usleep($delayMs * 1000);
                 $attempt++;
             }

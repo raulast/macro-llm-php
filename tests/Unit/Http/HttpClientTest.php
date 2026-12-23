@@ -382,11 +382,11 @@ final class HttpClientTest extends TestCase
     {
         $parameters = (new \ReflectionClass(HttpClient::class))->getConstructor()->getParameters();
 
-        $this->assertCount(7, $parameters);
+        $this->assertCount(10, $parameters);
         $this->assertSame(
-            ['baseUrl', 'headers', 'timeout', 'retries', 'retryDelayMs', 'handler', 'connectTimeout'],
+            ['baseUrl', 'headers', 'timeout', 'retries', 'retryDelayMs', 'handler', 'connectTimeout', 'observer', 'requestId', 'providerName'],
             array_map(static fn(\ReflectionParameter $parameter): string => $parameter->getName(), $parameters),
-            'the connect bound must be appended last: no parameter added, removed or reordered',
+            'each addition (connectTimeout, then the T3 observability seam) must be appended last: no parameter added, removed or reordered before it',
         );
 
         $connectTimeout = $parameters[6];
