@@ -116,6 +116,7 @@ other container: bind the client in your container and inject it — no Laravel 
 | `observability.md` | PSR-3 logging and the `ObserverInterface` events: the event table, correlation, the never-break guarantee, and PSR-3/callback examples. |
 | `cost.md` | Pricing a request: the embedded price table and its `AS_OF` date, tier rules, local-provider/unknown-model handling, the cached-input caveat, config overrides, and `Agent::lastRunCost()`. |
 | `frontend-streaming.md` | Streaming to a browser: the Vercel AI SDK UI message stream protocol, `UiMessageStream`, the PSR-7 response and its lazy body, the plain-PHP `emit()` helper, and the error-text safety note. |
+| `reasoning.md` | Uniform reasoning control (`GenerationOptions::$reasoningEffort`/`$includeReasoning`) and visible reasoning text (`InternalResponse::$reasoning`, `StreamChunk::$reasoningDelta`, `UiMessageStream`'s reasoning parts) across providers; the deprecated Anthropic `budget_tokens` form and why it's never used. |
 
 ## Inline recipes
 

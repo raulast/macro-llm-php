@@ -97,6 +97,9 @@ class OpenAICompatibleProvider extends AbstractProvider
         if ($options->seed !== null) {
             $mapped['seed'] = $options->seed;
         }
+        if ($options->reasoningEffort !== null) {
+            $mapped['reasoning_effort'] = $options->reasoningEffort;
+        }
 
         return $mapped;
     }
@@ -180,12 +183,16 @@ class OpenAICompatibleProvider extends AbstractProvider
         $knownKeys = ['id', 'object', 'created', 'model', 'choices', 'usage', 'system_fingerprint'];
         $extra = array_diff_key($providerResponse, array_flip($knownKeys));
 
+        // Ollama exposes `message.reasoning`, DeepSeek-style servers `message.reasoning_content` — both seen live.
+        $reasoning = $message['reasoning'] ?? $message['reasoning_content'] ?? null;
+
         return new InternalResponse(
             content: $content,
             finishReason: $finishReason,
             toolCalls: $toolCalls,
             usage: $usage,
             extra: $extra,
+            reasoning: $reasoning,
         );
     }
 
@@ -213,6 +220,9 @@ class OpenAICompatibleProvider extends AbstractProvider
 
         $delta = $data['choices'][0]['delta']['content'] ?? '';
         $finishReason = $data['choices'][0]['finish_reason'] ?? null;
+        $reasoningDelta = $data['choices'][0]['delta']['reasoning']
+            ?? $data['choices'][0]['delta']['reasoning_content']
+            ?? '';
 
         $usage = null;
         if (isset($data['usage'])) {
@@ -245,6 +255,7 @@ class OpenAICompatibleProvider extends AbstractProvider
                 finished: $finishReason !== null,
                 toolCallDeltas: $toolCallDeltas,
                 usage: $usage,
+                reasoningDelta: is_string($reasoningDelta) ? $reasoningDelta : '',
             );
         }
 
@@ -253,6 +264,7 @@ class OpenAICompatibleProvider extends AbstractProvider
             index: $index,
             finished: $finishReason !== null,
             usage: $usage,
+            reasoningDelta: is_string($reasoningDelta) ? $reasoningDelta : '',
         );
     }
 

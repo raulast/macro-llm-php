@@ -13,6 +13,7 @@ use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\InternalResponse;
 use MacroLLM\Message\ResponseFormat;
+use MacroLLM\Exception\UnsupportedGenerationOptionException;
 use MacroLLM\Message\Role;
 use MacroLLM\Message\StreamChunk;
 use MacroLLM\Message\ToolCallDelta;
@@ -118,6 +119,15 @@ final class GeminiProvider extends AbstractProvider implements
         if ($options->seed !== null) {
             $mapped['seed'] = $options->seed;
         }
+        if ($options->reasoningEffort !== null) {
+            if ($options->reasoningEffort === 'none' || $options->reasoningEffort === 'max') {
+                throw new UnsupportedGenerationOptionException('gemini', 'reasoningEffort');
+            }
+            $mapped['thinkingConfig']['thinkingLevel'] = strtoupper($options->reasoningEffort);
+        }
+        if ($options->includeReasoning === true) {
+            $mapped['thinkingConfig']['includeThoughts'] = true;
+        }
 
         return $mapped;
     }
@@ -159,8 +169,14 @@ final class GeminiProvider extends AbstractProvider implements
 
         $content = null;
         $toolCalls = [];
+        $reasoning = null;
 
         foreach ($parts as $part) {
+            if (isset($part['text']) && ($part['thought'] ?? false) === true) {
+                $reasoning = ($reasoning ?? '') . $part['text'];
+                continue;
+            }
+
             if (isset($part['text'])) {
                 $content = ($content ?? '') . $part['text'];
             }
@@ -194,6 +210,7 @@ final class GeminiProvider extends AbstractProvider implements
             toolCalls: $toolCalls,
             usage: $usage,
             extra: $extra,
+            reasoning: $reasoning,
         );
     }
 
@@ -218,12 +235,18 @@ final class GeminiProvider extends AbstractProvider implements
         $candidate = $data['candidates'][0] ?? [];
         $parts = $candidate['content']['parts'] ?? [];
         $text = '';
+        $reasoningText = '';
         $toolCallDelta = null;
 
         // Gemini sends the whole function call in one part, args already decoded. Each SSE event carries a
         // distinct $index (assigned by the caller, one per chunk), so `$index` combined with the part's
         // position is unique across the whole stream without this method holding any state of its own.
         foreach ($parts as $position => $part) {
+            if (isset($part['text']) && ($part['thought'] ?? false) === true) {
+                $reasoningText .= $part['text'];
+                continue;
+            }
+
             if (isset($part['text'])) {
                 $text .= $part['text'];
             }
@@ -264,6 +287,7 @@ final class GeminiProvider extends AbstractProvider implements
             finished: $finished,
             toolCallDeltas: $toolCallDelta === null ? [] : [$toolCallDelta],
             usage: $usage,
+            reasoningDelta: $reasoningText,
         );
     }
 

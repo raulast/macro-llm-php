@@ -18,9 +18,8 @@ use Psr\Http\Message\ResponseInterface;
  * Vercel AI SDK UI message stream protocol (https://ai-sdk.dev/docs/ai-sdk-ui/stream-protocol): one `data: <json>`
  * line per part, terminated by `data: [DONE]`.
  *
- * No reasoning parts yet — `Agent::stream()`/`MacroLLM::stream()` do not expose reasoning text today. The
- * extension point is the private `generate()` loop: a future reasoning-delta chunk would be handled next to the
- * text-delta branch, opening/closing its own `reasoning-start`/`reasoning-end` block the same way text does.
+ * Reasoning deltas (StreamChunk::$reasoningDelta) open/close their own reasoning-start/reasoning-delta/
+ * reasoning-end block, closed before any text or tool part begins.
  *
  * One instance is single-use: {@see self::parts()} exposes the underlying generator directly, and a PHP generator
  * can only be iterated once.
@@ -104,6 +103,9 @@ final class UiMessageStream
         $textOpen = false;
         $textId = null;
         $textCounter = 0;
+        $reasoningOpen = false;
+        $reasoningId = null;
+        $reasoningCounter = 0;
         /** @var array<int, array{id: ?string, name: ?string, started: bool}> $toolState */
         $toolState = [];
 
@@ -112,6 +114,15 @@ final class UiMessageStream
                 if (!$stepOpen) {
                     yield self::encode(['type' => 'start-step']);
                     $stepOpen = true;
+                }
+
+                if ($chunk->reasoningDelta !== '') {
+                    if (!$reasoningOpen) {
+                        $reasoningId = $messageId . '-reasoning-' . $reasoningCounter++;
+                        yield self::encode(['type' => 'reasoning-start', 'id' => $reasoningId]);
+                        $reasoningOpen = true;
+                    }
+                    yield self::encode(['type' => 'reasoning-delta', 'id' => $reasoningId, 'delta' => $chunk->reasoningDelta]);
                 }
 
                 foreach ($chunk->toolCallDeltas as $tcd) {
@@ -128,6 +139,10 @@ final class UiMessageStream
 
                     $entry = $toolState[$tcd->index];
                     if (!$entry['started'] && $entry['id'] !== null && $entry['name'] !== null) {
+                        if ($reasoningOpen) {
+                            yield self::encode(['type' => 'reasoning-end', 'id' => $reasoningId]);
+                            $reasoningOpen = false;
+                        }
                         if ($textOpen) {
                             yield self::encode(['type' => 'text-end', 'id' => $textId]);
                             $textOpen = false;
@@ -151,6 +166,10 @@ final class UiMessageStream
                 }
 
                 if ($chunk->delta !== '') {
+                    if ($reasoningOpen) {
+                        yield self::encode(['type' => 'reasoning-end', 'id' => $reasoningId]);
+                        $reasoningOpen = false;
+                    }
                     if (!$textOpen) {
                         $textId = $messageId . '-text-' . $textCounter++;
                         yield self::encode(['type' => 'text-start', 'id' => $textId]);
@@ -163,6 +182,10 @@ final class UiMessageStream
                     && ($chunk->toolResults !== [] || $chunk->finished);
 
                 if ($turnEndsWithToolCalls) {
+                    if ($reasoningOpen) {
+                        yield self::encode(['type' => 'reasoning-end', 'id' => $reasoningId]);
+                        $reasoningOpen = false;
+                    }
                     if ($textOpen) {
                         yield self::encode(['type' => 'text-end', 'id' => $textId]);
                         $textOpen = false;
@@ -187,6 +210,10 @@ final class UiMessageStream
                 }
 
                 if ($chunk->finished) {
+                    if ($reasoningOpen) {
+                        yield self::encode(['type' => 'reasoning-end', 'id' => $reasoningId]);
+                        $reasoningOpen = false;
+                    }
                     if ($textOpen) {
                         yield self::encode(['type' => 'text-end', 'id' => $textId]);
                         $textOpen = false;

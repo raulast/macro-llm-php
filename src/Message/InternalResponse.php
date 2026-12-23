@@ -26,6 +26,7 @@ final class InternalResponse
         public readonly array $extra = [],
         public readonly ?string $providerName = null,
         public readonly ?Cost $cost = null,
+        public readonly ?string $reasoning = null,
     ) {}
 
     /** The same response, attributed to the provider that produced it. */
@@ -39,6 +40,7 @@ final class InternalResponse
             extra: $this->extra,
             providerName: $providerName,
             cost: $this->cost,
+            reasoning: $this->reasoning,
         );
     }
 
@@ -53,6 +55,7 @@ final class InternalResponse
             extra: $this->extra,
             providerName: $this->providerName,
             cost: $cost,
+            reasoning: $this->reasoning,
         );
     }
 

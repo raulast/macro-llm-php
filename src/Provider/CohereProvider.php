@@ -7,6 +7,7 @@ namespace MacroLLM\Provider;
 use MacroLLM\Contract\EmbeddingProviderInterface;
 use MacroLLM\Contract\RerankingProviderInterface;
 use MacroLLM\Exception\StructuredOutputUnsupportedException;
+use MacroLLM\Exception\UnsupportedGenerationOptionException;
 use MacroLLM\Exception\UnsupportedMediaException;
 use MacroLLM\Message\ContentPartType;
 use MacroLLM\Message\EmbeddingRequest;
@@ -103,6 +104,12 @@ final class CohereProvider extends AbstractProvider implements
         }
 
         if ($request->options !== null) {
+            if ($request->options->reasoningEffort !== null) {
+                throw new UnsupportedGenerationOptionException('cohere', 'reasoningEffort');
+            }
+            if ($request->options->includeReasoning !== null) {
+                throw new UnsupportedGenerationOptionException('cohere', 'includeReasoning');
+            }
             $payload = array_merge($payload, $this->mapGenerationOptions($request->options));
         }
 

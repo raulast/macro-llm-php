@@ -75,6 +75,10 @@ class AnthropicProvider extends AbstractProvider
             throw new UnsupportedGenerationOptionException('anthropic', 'seed');
         }
 
+        if ($options !== null && $options->reasoningEffort === 'minimal') {
+            throw new UnsupportedGenerationOptionException('anthropic', 'reasoningEffort');
+        }
+
         $payload = [
             'model' => $this->config->defaultModel,
             'max_tokens' => $options?->maxTokens ?? 4096,
@@ -106,6 +110,12 @@ class AnthropicProvider extends AbstractProvider
             }
             if (count($options->stop) > 0) {
                 $payload['stop_sequences'] = $options->stop;
+            }
+            if ($options->reasoningEffort === 'none') {
+                $payload['thinking'] = ['type' => 'disabled'];
+            } elseif ($options->reasoningEffort !== null) {
+                $payload['thinking'] = ['type' => 'adaptive'];
+                $payload['output_config'] = ['effort' => $options->reasoningEffort];
             }
         }
 
@@ -163,10 +173,17 @@ class AnthropicProvider extends AbstractProvider
         $content = null;
         $toolCalls = [];
         $structuredOutput = false;
+        $reasoning = null;
 
         foreach ($providerResponse['content'] ?? [] as $block) {
             if ($block['type'] === 'text') {
                 $content = ($content ?? '') . $block['text'];
+            }
+
+            // `redacted_thinking` carries no text (encrypted data only) and is ignored here; T7b re-sends it
+            // opaquely. An empty `thinking` string (summary/omitted per display settings) is also ignored.
+            if ($block['type'] === 'thinking' && ($block['thinking'] ?? '') !== '') {
+                $reasoning = ($reasoning ?? '') . $block['thinking'];
             }
 
             if ($block['type'] === 'tool_use') {
@@ -212,6 +229,7 @@ class AnthropicProvider extends AbstractProvider
             toolCalls: $toolCalls,
             usage: $usage,
             extra: $extra,
+            reasoning: $reasoning,
         );
     }
 
@@ -258,6 +276,16 @@ class AnthropicProvider extends AbstractProvider
                 $blockIndex = $data['index'] ?? 0;
                 $partial = $data['delta']['partial_json'] ?? '';
                 return new StreamChunk(delta: '', index: $index, toolCallDeltas: [new ToolCallDelta(index: $blockIndex, argumentsDelta: $partial)]);
+            }
+
+            if (($data['delta']['type'] ?? '') === 'thinking_delta') {
+                $thinking = $data['delta']['thinking'] ?? '';
+                return new StreamChunk(delta: '', index: $index, reasoningDelta: $thinking);
+            }
+
+            // signature_delta is T7b's concern (reasoning-state preservation); nothing to report here.
+            if (($data['delta']['type'] ?? '') === 'signature_delta') {
+                return null;
             }
 
             $text = $data['delta']['text'] ?? '';

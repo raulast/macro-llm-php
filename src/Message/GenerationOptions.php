@@ -14,6 +14,9 @@ use MacroLLM\Exception\InvalidGenerationOptionsException;
  */
 final class GenerationOptions
 {
+    /** Uniform reasoning-effort values across providers; each provider maps its own subset, see L20. */
+    private const VALID_REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
     /** @param list<string> $stop */
     public function __construct(
         public readonly ?float $temperature = null,
@@ -21,6 +24,8 @@ final class GenerationOptions
         public readonly ?float $topP = null,
         public readonly array $stop = [],
         public readonly ?int $seed = null,
+        public readonly ?string $reasoningEffort = null,
+        public readonly ?bool $includeReasoning = null,
     ) {
         if ($temperature !== null && ($temperature < 0.0 || $temperature > 2.0)) {
             throw new InvalidGenerationOptionsException(
@@ -50,6 +55,14 @@ final class GenerationOptions
             if (!is_string($sequence) || $sequence === '') {
                 throw new InvalidGenerationOptionsException('stop entries must be non-empty strings.');
             }
+        }
+
+        if ($reasoningEffort !== null && !in_array($reasoningEffort, self::VALID_REASONING_EFFORTS, true)) {
+            throw new InvalidGenerationOptionsException(sprintf(
+                'reasoningEffort must be one of %s, got "%s".',
+                implode('|', self::VALID_REASONING_EFFORTS),
+                $reasoningEffort,
+            ));
         }
     }
 }

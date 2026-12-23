@@ -280,6 +280,7 @@ final class MacroLLM
         $usagePromptTokens = 0;
         $usageCompletionTokens = 0;
         $sawUsage = false;
+        $reasoning = '';
 
         // Parse SSE events incrementally as they arrive. Every event this codebase sees carries exactly one
         // `data: ` line, but an event is still split into lines here (not assumed single-line) so a provider's
@@ -330,6 +331,7 @@ final class MacroLLM
                     if ($finished) {
                         continue;
                     }
+                    $reasoning .= $chunk->reasoningDelta;
                     if ($chunk->finished) {
                         // Accumulate the delta from the finish chunk before stopping.
                         // Some providers (e.g. Ollama) include the final content delta
@@ -363,6 +365,7 @@ final class MacroLLM
                 usage: $sawUsage
                     ? new Usage($usagePromptTokens, $usageCompletionTokens, $usagePromptTokens + $usageCompletionTokens)
                     : new Usage(),
+                reasoning: $reasoning !== '' ? $reasoning : null,
             ))->withProviderName($answeredBy);
             $cost = $this->costCalculator->forResponse($answeredBy, $streamModel, $finalResponse->usage);
             $finalResponse = $finalResponse->withCost($cost);
@@ -671,7 +674,10 @@ final class MacroLLM
 
         $fields = $provider->extraBody;
 
-        if ($provider->reasoningEffort !== null) {
+        // The request's own GenerationOptions::$reasoningEffort already put `reasoning_effort` on the payload:
+        // the request wins over the provider default, so the provider's value is simply skipped rather than
+        // treated as a conflict.
+        if ($provider->reasoningEffort !== null && !array_key_exists('reasoning_effort', $payload)) {
             if (array_key_exists('reasoning_effort', $fields)) {
                 throw new ExtraBodyConflictException($name, 'reasoning_effort');
             }

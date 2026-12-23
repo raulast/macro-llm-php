@@ -28,5 +28,7 @@ final class StreamChunk
          * @var \MacroLLM\Tool\ToolResult[]
          */
         public readonly array $toolResults = [],
+        /** Reasoning text fragment carried by this event; separate from `delta` so it never mixes with content. */
+        public readonly string $reasoningDelta = '',
     ) {}
 }
