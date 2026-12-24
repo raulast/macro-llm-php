@@ -117,6 +117,37 @@ final class UiMessageStreamTest extends TestCase
         $this->assertSame($parts[2]['id'], $parts[5]['id']); // text block id matches across start/delta/end
     }
 
+    public function test_a_handoff_through_agent_streams_the_transfer_then_the_targets_text(): void
+    {
+        $billing = new AgentConfig(provider: 'openai', systemPrompt: 'billing');
+        $triage = new AgentConfig(
+            provider: 'openai',
+            systemPrompt: 'triage',
+            handoffs: [new \MacroLLM\Agent\Handoff('billing', $billing, 'Transfer to billing.')],
+        );
+
+        $llm = $this->makeLLM([
+            $this->sseResponse($this->sseToolCall('transfer_to_billing', [])),
+            $this->sseResponse($this->sseText('Refund issued.')),
+        ]);
+
+        $agent = $llm->agent($triage);
+        $ui = UiMessageStream::fromAgent($agent, 'I need a refund.');
+
+        $parts = $this->collectParts($ui);
+
+        $this->assertSame(
+            [
+                'start', 'start-step',
+                'tool-input-start', 'tool-input-delta', 'tool-input-available', 'tool-output-available', 'finish-step',
+                'start-step', 'text-start', 'text-delta', 'text-end', 'finish-step', 'finish', '[DONE]',
+            ],
+            $this->types($parts),
+        );
+
+        $this->assertSame('billing', $agent->lastRunHandoffs()[0] ?? null);
+    }
+
     public function test_one_tool_round_through_agent(): void
     {
         $toolDef = new ToolDefinition(

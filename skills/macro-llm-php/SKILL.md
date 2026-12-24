@@ -103,6 +103,8 @@ other container: bind the client in your container and inject it — no Laravel 
 | `DenyPatternGuardrail` | `MacroLLM\Guardrail\DenyPatternGuardrail` | Trips when a configured regex matches the inspected text; regexes validated at construction |
 | `DecisionGuardrail` | `MacroLLM\Guardrail\DecisionGuardrail` | Wraps `MacroLLM::decide()`; trips when a choice/noul/score answer crosses a configured threshold |
 | `GuardrailTrippedException` | `MacroLLM\Exception\GuardrailTrippedException` | Thrown when a guardrail trips: `guardrailName`, `stage`, `reason`, `metadata` |
+| `Handoff` | `MacroLLM\Agent\Handoff` | A model-driven transfer to another agent, exposed to the model as a `transfer_to_<name>` tool |
+| `HandoffLoopException` | `MacroLLM\Exception\HandoffLoopException` | Thrown when a run's handoff chain exceeds `AgentConfig::$maxHandoffDepth`: `chain`, `maxDepth` |
 
 ## When to use which reference
 
@@ -122,6 +124,7 @@ other container: bind the client in your container and inject it — no Laravel 
 | `tool-approval.md` | Making a dangerous tool wait for a human: marking it, answering it, what each answer does, and how a raised decision resumes. |
 | `decisions.md` | Typed questions to a decision-capable model (`decide()`): `Question::choice()`/`score()`/`noul()`, validation limits, and why these models reject plain chat. |
 | `guardrails.md` | Input/output guardrails that cut a run: the built-ins, stream caveats, and wiring them into `AgentConfig`. |
+| `handoffs.md` | Model-driven transfers between agents: `Handoff`, how a transfer is executed, depth limit, guardrails/memory/cost semantics, and streaming. |
 | `invariants.md` | Non-negotiable package behavior and contracts you must not break when extending or debugging. |
 | `observability.md` | PSR-3 logging and the `ObserverInterface` events: the event table, correlation, the never-break guarantee, and PSR-3/callback examples. |
 | `cost.md` | Pricing a request: the embedded price table and its `AS_OF` date, tier rules, local-provider/unknown-model handling, the cached-input caveat, config overrides, and `Agent::lastRunCost()`. |

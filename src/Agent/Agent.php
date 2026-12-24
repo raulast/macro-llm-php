@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MacroLLM\Agent;
 
 use MacroLLM\Exception\GuardrailTrippedException;
+use MacroLLM\Exception\HandoffLoopException;
 use MacroLLM\Exception\MaxToolIterationsException;
 use MacroLLM\Exception\SkillToolConflictException;
 use MacroLLM\Guardrail\GuardrailInput;
@@ -15,6 +16,7 @@ use MacroLLM\Observability\Observation;
 use MacroLLM\Observability\ObserverInterface;
 use MacroLLM\Pricing\Cost;
 use MacroLLM\Message\InternalMessage;
+use MacroLLM\Message\Role;
 use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\InternalResponse;
 use MacroLLM\Message\StreamChunk;
@@ -32,6 +34,9 @@ final class Agent
 
     /** Run total of the most recent {@see run()} or {@see stream()} call; null if any turn's cost was unknown. */
     private ?Cost $lastRunCost = null;
+
+    /** @var list<string> Handoff chain of the most recent {@see run()} or {@see stream()} call. */
+    private array $lastRunHandoffs = [];
 
     public function __construct(
         private readonly MacroLLM $llm,
@@ -51,16 +56,19 @@ final class Agent
      */
     public function run(string|InternalRequest $input): InternalResponse
     {
-        $providerName = $this->resolveProvider();
+        $config = $this->config;
+        $providerName = $this->resolveProvider($config);
 
-        // Resolve the offered tool map ONCE. This is the single source of truth
-        // for both building the request payload and executing tool calls.
-        // Tools supplied only via AgentConfig::tools are included here and are
-        // fully executable without also being registered in the global ToolRegistry.
-        $toolMap = $this->resolveToolMap();
+        // Resolve the offered tool map ONCE per agent in the chain. This is the single source of truth
+        // for both building the request payload and executing tool calls. Tools supplied only via
+        // AgentConfig::tools are included here and are fully executable without also being registered
+        // in the global ToolRegistry. Handoffs (if any) are merged in as transfer_to_<name> tools.
+        $handoffMap = $this->buildHandoffMap($config);
+        $toolMap = $this->resolveToolMap($config) + $this->handoffToolMap($handoffMap);
 
         $request = $this->buildInitialRequest($input, array_values($toolMap));
         $this->runInputGuardrails($request);
+        $chain = [];
         $iterations = 0;
         $stepIteration = 0;
         $runCost = Cost::zero(\MacroLLM\Pricing\DefaultPrices::AS_OF);
@@ -69,11 +77,11 @@ final class Agent
         do {
             $stepIteration++;
 
-            $response = $this->llm->chat($this->fitForSending($request), $providerName);
+            $response = $this->llm->chat($this->fitForSending($request, $config), $providerName);
             [$runCost, $runCostUnknown] = $this->accumulateCost($runCost, $runCostUnknown, $response->cost);
 
             if (!$response->hasToolCalls()) {
-                $this->runOutputGuardrails($response, $request);
+                $this->runOutputGuardrails($response, $request, $config);
                 $this->recordAssistantResponse($response);
 
                 $this->fireStep(new AgentStep(
@@ -83,14 +91,41 @@ final class Agent
                 ));
 
                 $this->lastRunCost = $runCostUnknown ? null : $runCost;
+                $this->lastRunHandoffs = $chain;
 
                 return $response;
             }
 
             $this->recordAssistantResponse($response);
 
-            [$request, ] = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations);
+            $transfer = $this->findTransfer($response->toolCalls, $handoffMap);
+
+            if ($transfer !== null) {
+                [$toolCall, $handoff] = $transfer;
+
+                if (count($chain) + 1 > $this->config->maxHandoffDepth) {
+                    throw new HandoffLoopException([...$chain, $handoff->name], $this->config->maxHandoffDepth);
+                }
+
+                $config = $handoff->target;
+                $providerName = $this->resolveProvider($config);
+                $handoffMap = $this->buildHandoffMap($config);
+                $toolMap = $this->resolveToolMap($config) + $this->handoffToolMap($handoffMap);
+
+                [$request, ] = $this->applyHandoff($request, $response, $toolCall, $handoff, $stepIteration, $toolMap);
+                $chain[] = $handoff->name;
+
+                continue;
+            }
+
+            [$request, ] = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations, $config);
         } while (true);
+    }
+
+    /** The handoff chain (target agent names, in order) of the most recent {@see run()} or {@see stream()} call. */
+    public function lastRunHandoffs(): array
+    {
+        return $this->lastRunHandoffs;
     }
 
     /** The run total across every model turn of the most recent {@see run()} or {@see stream()} call. */
@@ -133,10 +168,13 @@ final class Agent
      */
     public function stream(string|InternalRequest $input): \Generator
     {
-        $providerName = $this->resolveProvider();
-        $toolMap = $this->resolveToolMap();
+        $config = $this->config;
+        $providerName = $this->resolveProvider($config);
+        $handoffMap = $this->buildHandoffMap($config);
+        $toolMap = $this->resolveToolMap($config) + $this->handoffToolMap($handoffMap);
         $request = $this->buildInitialRequest($input, array_values($toolMap));
         $this->runInputGuardrails($request);
+        $chain = [];
         $iterations = 0;
         $stepIteration = 0;
         $runCost = Cost::zero(\MacroLLM\Pricing\DefaultPrices::AS_OF);
@@ -146,7 +184,7 @@ final class Agent
             $stepIteration++;
 
             $response = null;
-            foreach ($this->llm->stream($this->fitForSending($request), $providerName) as $chunk) {
+            foreach ($this->llm->stream($this->fitForSending($request, $config), $providerName) as $chunk) {
                 if ($chunk->finished) {
                     $response = $chunk->response;
                     break;
@@ -161,7 +199,7 @@ final class Agent
                 // Already-streamed deltas above cannot be recalled: an output guardrail trip here still throws
                 // and still withholds the final message from memory, but a caller that already rendered deltas
                 // has effectively seen them. Document this as the streaming trade-off for output guardrails.
-                $this->runOutputGuardrails($response, $request);
+                $this->runOutputGuardrails($response, $request, $config);
                 $this->recordAssistantResponse($response);
 
                 $this->fireStep(new AgentStep(
@@ -171,6 +209,7 @@ final class Agent
                 ));
 
                 $this->lastRunCost = $runCostUnknown ? null : $runCost;
+                $this->lastRunHandoffs = $chain;
 
                 yield new StreamChunk(delta: '', index: 0, finished: true, response: $response);
 
@@ -179,7 +218,29 @@ final class Agent
 
             $this->recordAssistantResponse($response);
 
-            [$request, $toolResults] = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations);
+            $transfer = $this->findTransfer($response->toolCalls, $handoffMap);
+
+            if ($transfer !== null) {
+                [$toolCall, $handoff] = $transfer;
+
+                if (count($chain) + 1 > $this->config->maxHandoffDepth) {
+                    throw new HandoffLoopException([...$chain, $handoff->name], $this->config->maxHandoffDepth);
+                }
+
+                $config = $handoff->target;
+                $providerName = $this->resolveProvider($config);
+                $handoffMap = $this->buildHandoffMap($config);
+                $toolMap = $this->resolveToolMap($config) + $this->handoffToolMap($handoffMap);
+
+                [$request, $toolResults] = $this->applyHandoff($request, $response, $toolCall, $handoff, $stepIteration, $toolMap);
+                $chain[] = $handoff->name;
+
+                yield new StreamChunk(delta: '', index: 0, finished: false, response: $response, toolResults: $toolResults);
+
+                continue;
+            }
+
+            [$request, $toolResults] = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations, $config);
 
             // Agent::stream() otherwise never exposes that tools ran at all: this sentinel chunk is how a
             // frontend-protocol consumer (e.g. MacroLLM\Frontend\UiMessageStream) learns the turn's tool calls
@@ -189,9 +250,9 @@ final class Agent
     }
 
     /** Applies {@see AgentConfig::$contextWindow} before a model turn; null → the request is sent as-is. */
-    private function fitForSending(InternalRequest $request): InternalRequest
+    private function fitForSending(InternalRequest $request, AgentConfig $config): InternalRequest
     {
-        return $this->config->contextWindow?->fit($request) ?? $request;
+        return $config->contextWindow?->fit($request) ?? $request;
     }
 
     /**
@@ -229,9 +290,9 @@ final class Agent
      * appended to memory or returned. First trip wins and throws; the final message is never appended to memory.
      * Earlier tool-turn messages of the same run were already appended by {@see runToolTurn()} and stay in memory.
      */
-    private function runOutputGuardrails(InternalResponse $response, InternalRequest $request): void
+    private function runOutputGuardrails(InternalResponse $response, InternalRequest $request, AgentConfig $config): void
     {
-        if ($this->config->outputGuardrails === []) {
+        if ($config->outputGuardrails === []) {
             return;
         }
 
@@ -241,7 +302,7 @@ final class Agent
             response: $response,
         );
 
-        foreach ($this->config->outputGuardrails as $guardrail) {
+        foreach ($config->outputGuardrails as $guardrail) {
             $result = $guardrail->check($input);
             if ($result->tripped) {
                 throw new GuardrailTrippedException(
@@ -294,6 +355,7 @@ final class Agent
         InternalRequest $request,
         array $toolMap,
         int &$iterations,
+        AgentConfig $config,
     ): array {
         $this->fireStep(new AgentStep(
             type: AgentStepType::LlmResponse,
@@ -301,7 +363,7 @@ final class Agent
             response: $response,
         ));
 
-        if (++$iterations >= $this->config->maxIterations) {
+        if (++$iterations >= $config->maxIterations) {
             throw new MaxToolIterationsException($iterations, $response);
         }
 
@@ -339,7 +401,7 @@ final class Agent
                 // Asked OUTSIDE the try below, and that placement is load-bearing: the generic `catch
                 // (\Throwable)` would swallow the approval requirement, turning "a human must decide" into "the
                 // tool errored" and letting the loop continue as though nothing needed deciding.
-                $denial = $this->approvalFor($toolCall, $definition, $request);
+                $denial = $this->approvalFor($toolCall, $definition, $request, $config);
 
                 if ($denial !== null) {
                     $toolResult = $denial;
@@ -427,7 +489,7 @@ final class Agent
      *
      * @return ToolResult|null
      */
-    private function approvalFor(ToolCall $toolCall, ToolDefinition $definition, InternalRequest $request): ?ToolResult
+    private function approvalFor(ToolCall $toolCall, ToolDefinition $definition, InternalRequest $request, AgentConfig $config): ?ToolResult
     {
         if (!$definition->requiresApproval) {
             return null;
@@ -440,7 +502,7 @@ final class Agent
             description: $definition->description,
         );
 
-        $approver = $this->config->approveToolCalls;
+        $approver = $config->approveToolCalls;
 
         if ($approver === null) {
             throw ToolApprovalRequiredException::noApprover($pending, $request->messages);
@@ -475,7 +537,7 @@ final class Agent
         $historyMessages = $this->config->memory->getHistory();
 
         // Assemble system prompt
-        $systemPrompt = $this->assembleSystemPrompt();
+        $systemPrompt = $this->assembleSystemPrompt($this->config);
 
         $messages = [];
         if ($systemPrompt !== '') {
@@ -499,14 +561,14 @@ final class Agent
     /**
      * Resolve provider: AgentConfig > skill config override > global default.
      */
-    private function resolveProvider(): string
+    private function resolveProvider(AgentConfig $config): string
     {
-        if ($this->config->provider !== null) {
-            return $this->config->provider;
+        if ($config->provider !== null) {
+            return $config->provider;
         }
 
         // Check skill config overrides (first skill with a provider wins)
-        foreach ($this->config->skillNames as $skillName) {
+        foreach ($config->skillNames as $skillName) {
             $skill = $this->llm->skills()->get($skillName);
             $override = $skill->getConfigOverride();
             if ($override !== null && $override->defaultProvider() !== null) {
@@ -530,15 +592,15 @@ final class Agent
     /**
      * Assemble system prompt: AgentConfig prompt first, then skill prompts.
      */
-    private function assembleSystemPrompt(): string
+    private function assembleSystemPrompt(AgentConfig $config): string
     {
         $parts = [];
 
-        if ($this->config->systemPrompt !== null && $this->config->systemPrompt !== '') {
-            $parts[] = $this->config->systemPrompt;
+        if ($config->systemPrompt !== null && $config->systemPrompt !== '') {
+            $parts[] = $config->systemPrompt;
         }
 
-        foreach ($this->config->skillNames as $skillName) {
+        foreach ($config->skillNames as $skillName) {
             $skill = $this->llm->skills()->get($skillName);
             $prompt = $skill->getSystemPrompt();
             if ($prompt !== '') {
@@ -546,7 +608,7 @@ final class Agent
             }
         }
 
-        return implode($this->config->skillSeparator, $parts);
+        return implode($config->skillSeparator, $parts);
     }
 
     /**
@@ -563,7 +625,7 @@ final class Agent
      * @return array<string, ToolDefinition>
      * @throws SkillToolConflictException
      */
-    private function resolveToolMap(): array
+    private function resolveToolMap(AgentConfig $config): array
     {
         /** @var array<string, ToolDefinition> $resolved */
         $resolved = [];
@@ -572,7 +634,7 @@ final class Agent
         $toolOwners = [];
 
         // Skill tools first (in order) — looked up from global registry as before
-        foreach ($this->config->skillNames as $skillName) {
+        foreach ($config->skillNames as $skillName) {
             $skill = $this->llm->skills()->get($skillName);
 
             foreach ($skill->getTools() as $toolName) {
@@ -590,7 +652,7 @@ final class Agent
         }
 
         // Then append direct tools (skill wins silently on name collision)
-        foreach ($this->config->tools as $tool) {
+        foreach ($config->tools as $tool) {
             if (!isset($resolved[$tool->name])) {
                 $resolved[$tool->name] = $tool;
             }
@@ -606,6 +668,128 @@ final class Agent
      */
     private function resolveTools(): array
     {
-        return array_values($this->resolveToolMap());
+        return array_values($this->resolveToolMap($this->config));
+    }
+
+    /** @return array<string, Handoff> keyed by `transfer_to_<name>` tool name */
+    private function buildHandoffMap(AgentConfig $config): array
+    {
+        $map = [];
+        foreach ($config->handoffs as $handoff) {
+            $map[$handoff->toolName()] = $handoff;
+        }
+
+        return $map;
+    }
+
+    /**
+     * @param array<string, Handoff> $handoffMap
+     * @return array<string, ToolDefinition>
+     */
+    private function handoffToolMap(array $handoffMap): array
+    {
+        $tools = [];
+        foreach ($handoffMap as $toolName => $handoff) {
+            $tools[$toolName] = new ToolDefinition(
+                name: $toolName,
+                description: $handoff->description,
+                parameters: ['type' => 'object', 'properties' => ['reason' => ['type' => 'string']]],
+                callable: static fn (array $args) => null,
+            );
+        }
+
+        return $tools;
+    }
+
+    /**
+     * @param ToolCall[] $toolCalls
+     * @param array<string, Handoff> $handoffMap
+     * @return array{ToolCall, Handoff}|null
+     */
+    private function findTransfer(array $toolCalls, array $handoffMap): ?array
+    {
+        foreach ($toolCalls as $toolCall) {
+            if (isset($handoffMap[$toolCall->name])) {
+                return [$toolCall, $handoffMap[$toolCall->name]];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Executes a handoff: records every tool call of the turn (the transfer gets an ok ToolResult, any other
+     * call in the same turn gets an error ToolResult — the transfer wins), then rebuilds the request for the
+     * target agent: its system prompt replaces the source's, its tools apply, and the carried history (after the
+     * handoff's optional input filter) is kept. Memory is always the root agent's — the run's memory never changes.
+     *
+     * @param array<string, ToolDefinition> $targetToolMap
+     * @return array{InternalRequest, ToolResult[]}
+     */
+    private function applyHandoff(
+        InternalRequest $request,
+        InternalResponse $response,
+        ToolCall $transferCall,
+        Handoff $handoff,
+        int $stepIteration,
+        array $targetToolMap,
+    ): array {
+        $request = $request->appended(
+            InternalMessage::assistant($response->content, $response->toolCalls, $response->providerState)
+        );
+
+        $toolResults = [];
+
+        foreach ($response->toolCalls as $toolCall) {
+            $this->fireStep(new AgentStep(type: AgentStepType::ToolCall, iteration: $stepIteration, toolCall: $toolCall));
+
+            if ($toolCall->id === $transferCall->id) {
+                $toolResult = ToolResult::ok($toolCall->id, $toolCall->name, "Transferred to {$handoff->name}");
+                $this->emit(Observation::toolCall(
+                    bin2hex(random_bytes(8)),
+                    $toolCall->name,
+                    0.0,
+                    'handoff',
+                    ['target' => $handoff->name],
+                ));
+            } else {
+                $toolResult = ToolResult::error(
+                    $toolCall->id,
+                    $toolCall->name,
+                    "not executed: handoff to {$handoff->name}",
+                );
+            }
+
+            $this->fireStep(new AgentStep(
+                type: AgentStepType::ToolResult,
+                iteration: $stepIteration,
+                toolCall: $toolCall,
+                toolResult: $toolResult,
+            ));
+
+            $toolMessage = InternalMessage::tool($toolResult);
+            $this->config->memory->append($toolMessage);
+            $request = $request->appended($toolMessage);
+            $toolResults[] = $toolResult;
+        }
+
+        $messages = $handoff->inputFilter !== null ? ($handoff->inputFilter)($request->messages) : $request->messages;
+        $messages = array_values(array_filter($messages, static fn (InternalMessage $m) => $m->role !== Role::System));
+
+        $targetSystemPrompt = $this->assembleSystemPrompt($handoff->target);
+        if ($targetSystemPrompt !== '') {
+            array_unshift($messages, InternalMessage::system($targetSystemPrompt));
+        }
+
+        $newRequest = new InternalRequest(
+            messages: $messages,
+            tools: array_values($targetToolMap),
+            configOverride: $request->configOverride,
+            stream: $request->stream,
+            responseFormat: $handoff->target->responseFormat ?? $request->responseFormat,
+            options: $handoff->target->options ?? $request->options,
+        );
+
+        return [$newRequest, $toolResults];
     }
 }

@@ -12,6 +12,7 @@ use MacroLLM\Context\ContextWindow;
 use MacroLLM\Contract\ConversationMemoryInterface;
 use MacroLLM\Guardrail\GuardrailInterface;
 use MacroLLM\Message\GenerationOptions;
+use MacroLLM\Agent\Handoff;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Tool\ToolDefinition;
 
@@ -46,6 +47,10 @@ final class AgentConfig
      * @param GuardrailInterface[] $outputGuardrails Checked, in order, against the run's final response before it
      *        is appended to memory and returned. A trip throws and the final message is NOT appended to memory.
      *        Empty (default) is byte-identical to today's behaviour.
+     * @param Handoff[] $handoffs Model-driven transfers to other agents, each exposed as a tool
+     *        `transfer_to_<name>`. Empty (default) is byte-identical to today's behaviour: no transfer tools are
+     *        ever sent to the provider.
+     * @param int $maxHandoffDepth Maximum number of handoffs in one run before {@see \MacroLLM\Exception\HandoffLoopException}.
      */
     public function __construct(
         public readonly ?string $provider = null,
@@ -62,9 +67,12 @@ final class AgentConfig
         public readonly ?ContextWindow $contextWindow = null,
         public readonly array $inputGuardrails = [],
         public readonly array $outputGuardrails = [],
+        public readonly array $handoffs = [],
+        public readonly int $maxHandoffDepth = 5,
     ) {
         self::assertGuardrails($inputGuardrails, 'inputGuardrails');
         self::assertGuardrails($outputGuardrails, 'outputGuardrails');
+        self::assertHandoffs($handoffs, $tools);
     }
 
     /** @param mixed[] $guardrails */
@@ -74,6 +82,33 @@ final class AgentConfig
             if (!$guardrail instanceof GuardrailInterface) {
                 throw new \InvalidArgumentException(
                     sprintf('%s must contain only GuardrailInterface instances.', $paramName),
+                );
+            }
+        }
+    }
+
+    /**
+     * @param mixed[] $handoffs
+     * @param ToolDefinition[] $tools
+     */
+    private static function assertHandoffs(array $handoffs, array $tools): void
+    {
+        $toolNames = array_map(static fn (ToolDefinition $t) => $t->name, $tools);
+        $seen = [];
+
+        foreach ($handoffs as $handoff) {
+            if (!$handoff instanceof Handoff) {
+                throw new \InvalidArgumentException('handoffs must contain only Handoff instances.');
+            }
+
+            if (isset($seen[$handoff->name])) {
+                throw new \InvalidArgumentException(sprintf('Duplicate handoff name "%s".', $handoff->name));
+            }
+            $seen[$handoff->name] = true;
+
+            if (in_array($handoff->toolName(), $toolNames, true)) {
+                throw new \InvalidArgumentException(
+                    sprintf('Handoff "%s" collides with tool "%s".', $handoff->name, $handoff->toolName()),
                 );
             }
         }
