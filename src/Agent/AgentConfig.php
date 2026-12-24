@@ -10,6 +10,7 @@ use MacroLLM\Approval\Decision;
 use MacroLLM\Approval\PendingApproval;
 use MacroLLM\Context\ContextWindow;
 use MacroLLM\Contract\ConversationMemoryInterface;
+use MacroLLM\Guardrail\GuardrailInterface;
 use MacroLLM\Message\GenerationOptions;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Tool\ToolDefinition;
@@ -39,6 +40,12 @@ final class AgentConfig
      * @param ContextWindow|null $contextWindow When set, applied to the outgoing request before EVERY model
      *        turn (`run()` and `stream()`) — trims what is sent, never memory. Null (default) is byte-identical
      *        to today's behaviour: the full history is always sent.
+     * @param GuardrailInterface[] $inputGuardrails Checked, in order, against the latest user message before
+     *        the FIRST model call of a run. First trip wins and throws {@see \MacroLLM\Exception\GuardrailTrippedException}
+     *        before any request is sent. Empty (default) is byte-identical to today's behaviour.
+     * @param GuardrailInterface[] $outputGuardrails Checked, in order, against the run's final response before it
+     *        is appended to memory and returned. A trip throws and the final message is NOT appended to memory.
+     *        Empty (default) is byte-identical to today's behaviour.
      */
     public function __construct(
         public readonly ?string $provider = null,
@@ -53,5 +60,22 @@ final class AgentConfig
         public readonly ?Closure $approveToolCalls = null,
         public readonly ?GenerationOptions $options = null,
         public readonly ?ContextWindow $contextWindow = null,
-    ) {}
+        public readonly array $inputGuardrails = [],
+        public readonly array $outputGuardrails = [],
+    ) {
+        self::assertGuardrails($inputGuardrails, 'inputGuardrails');
+        self::assertGuardrails($outputGuardrails, 'outputGuardrails');
+    }
+
+    /** @param mixed[] $guardrails */
+    private static function assertGuardrails(array $guardrails, string $paramName): void
+    {
+        foreach ($guardrails as $guardrail) {
+            if (!$guardrail instanceof GuardrailInterface) {
+                throw new \InvalidArgumentException(
+                    sprintf('%s must contain only GuardrailInterface instances.', $paramName),
+                );
+            }
+        }
+    }
 }

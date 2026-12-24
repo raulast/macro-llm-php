@@ -94,6 +94,15 @@ other container: bind the client in your container and inject it — no Laravel 
 | `CostCalculator` | `MacroLLM\Pricing\CostCalculator` | Turns a response's `Usage` into a `Cost`; local providers cost 0, unknown models return null |
 | `UiMessageStream` | `MacroLLM\Frontend\UiMessageStream` | Converts `MacroLLM::stream()`/`Agent::stream()` chunks into the Vercel AI SDK UI message stream protocol; `fromStream()`, `fromAgent()`, `toResponse()`, `emit()` |
 | `GeneratorStream` | `MacroLLM\Frontend\GeneratorStream` | Lazy, non-seekable PSR-7 `StreamInterface` backed by a generator; the body `UiMessageStream::toResponse()` returns |
+| `GuardrailInterface` | `MacroLLM\Guardrail\GuardrailInterface` | A validation that can cut a run: `check(GuardrailInput): GuardrailResult` |
+| `GuardrailInput` | `MacroLLM\Guardrail\GuardrailInput` | What a guardrail sees: stage, request, latest user text (Input) or final response (Output) |
+| `GuardrailResult` | `MacroLLM\Guardrail\GuardrailResult` | `pass()` or `trip(reason, metadata)` |
+| `GuardrailStage` | `MacroLLM\Guardrail\GuardrailStage` | `Input` (before the first model call) or `Output` (on the final response) |
+| `CallbackGuardrail` | `MacroLLM\Guardrail\CallbackGuardrail` | Wraps a closure as a guardrail |
+| `MaxLengthGuardrail` | `MacroLLM\Guardrail\MaxLengthGuardrail` | Trips when the inspected text exceeds a maximum length |
+| `DenyPatternGuardrail` | `MacroLLM\Guardrail\DenyPatternGuardrail` | Trips when a configured regex matches the inspected text; regexes validated at construction |
+| `DecisionGuardrail` | `MacroLLM\Guardrail\DecisionGuardrail` | Wraps `MacroLLM::decide()`; trips when a choice/noul/score answer crosses a configured threshold |
+| `GuardrailTrippedException` | `MacroLLM\Exception\GuardrailTrippedException` | Thrown when a guardrail trips: `guardrailName`, `stage`, `reason`, `metadata` |
 
 ## When to use which reference
 
@@ -112,6 +121,7 @@ other container: bind the client in your container and inject it — no Laravel 
 | `context-window.md` | Managing a limited context: the token estimate, the default truncation strategy's invariants, the opt-in LLM-summarization strategy, and wiring `ContextWindow` into an agent. |
 | `tool-approval.md` | Making a dangerous tool wait for a human: marking it, answering it, what each answer does, and how a raised decision resumes. |
 | `decisions.md` | Typed questions to a decision-capable model (`decide()`): `Question::choice()`/`score()`/`noul()`, validation limits, and why these models reject plain chat. |
+| `guardrails.md` | Input/output guardrails that cut a run: the built-ins, stream caveats, and wiring them into `AgentConfig`. |
 | `invariants.md` | Non-negotiable package behavior and contracts you must not break when extending or debugging. |
 | `observability.md` | PSR-3 logging and the `ObserverInterface` events: the event table, correlation, the never-break guarantee, and PSR-3/callback examples. |
 | `cost.md` | Pricing a request: the embedded price table and its `AS_OF` date, tier rules, local-provider/unknown-model handling, the cached-input caveat, config overrides, and `Agent::lastRunCost()`. |

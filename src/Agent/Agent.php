@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace MacroLLM\Agent;
 
+use MacroLLM\Exception\GuardrailTrippedException;
 use MacroLLM\Exception\MaxToolIterationsException;
 use MacroLLM\Exception\SkillToolConflictException;
+use MacroLLM\Guardrail\GuardrailInput;
+use MacroLLM\Guardrail\GuardrailStage;
 use MacroLLM\MacroLLM;
 use MacroLLM\Observability\NullObserver;
 use MacroLLM\Observability\Observation;
@@ -57,6 +60,7 @@ final class Agent
         $toolMap = $this->resolveToolMap();
 
         $request = $this->buildInitialRequest($input, array_values($toolMap));
+        $this->runInputGuardrails($request);
         $iterations = 0;
         $stepIteration = 0;
         $runCost = Cost::zero(\MacroLLM\Pricing\DefaultPrices::AS_OF);
@@ -68,9 +72,10 @@ final class Agent
             $response = $this->llm->chat($this->fitForSending($request), $providerName);
             [$runCost, $runCostUnknown] = $this->accumulateCost($runCost, $runCostUnknown, $response->cost);
 
-            $this->recordAssistantResponse($response);
-
             if (!$response->hasToolCalls()) {
+                $this->runOutputGuardrails($response, $request);
+                $this->recordAssistantResponse($response);
+
                 $this->fireStep(new AgentStep(
                     type: AgentStepType::FinalResponse,
                     iteration: $stepIteration,
@@ -81,6 +86,8 @@ final class Agent
 
                 return $response;
             }
+
+            $this->recordAssistantResponse($response);
 
             [$request, ] = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations);
         } while (true);
@@ -129,6 +136,7 @@ final class Agent
         $providerName = $this->resolveProvider();
         $toolMap = $this->resolveToolMap();
         $request = $this->buildInitialRequest($input, array_values($toolMap));
+        $this->runInputGuardrails($request);
         $iterations = 0;
         $stepIteration = 0;
         $runCost = Cost::zero(\MacroLLM\Pricing\DefaultPrices::AS_OF);
@@ -149,9 +157,13 @@ final class Agent
 
             [$runCost, $runCostUnknown] = $this->accumulateCost($runCost, $runCostUnknown, $response->cost);
 
-            $this->recordAssistantResponse($response);
-
             if (!$response->hasToolCalls()) {
+                // Already-streamed deltas above cannot be recalled: an output guardrail trip here still throws
+                // and still withholds the final message from memory, but a caller that already rendered deltas
+                // has effectively seen them. Document this as the streaming trade-off for output guardrails.
+                $this->runOutputGuardrails($response, $request);
+                $this->recordAssistantResponse($response);
+
                 $this->fireStep(new AgentStep(
                     type: AgentStepType::FinalResponse,
                     iteration: $stepIteration,
@@ -164,6 +176,8 @@ final class Agent
 
                 return;
             }
+
+            $this->recordAssistantResponse($response);
 
             [$request, $toolResults] = $this->runToolTurn($response, $stepIteration, $request, $toolMap, $iterations);
 
@@ -178,6 +192,78 @@ final class Agent
     private function fitForSending(InternalRequest $request): InternalRequest
     {
         return $this->config->contextWindow?->fit($request) ?? $request;
+    }
+
+    /**
+     * Runs every {@see AgentConfig::$inputGuardrails}, in order, before the first model call of a run. First
+     * trip wins (later guardrails are not called) and throws {@see GuardrailTrippedException} — no request is
+     * sent at all. An exception thrown by a guardrail's own check() is not a trip and propagates unchanged.
+     */
+    private function runInputGuardrails(InternalRequest $request): void
+    {
+        if ($this->config->inputGuardrails === []) {
+            return;
+        }
+
+        $input = new GuardrailInput(
+            stage: GuardrailStage::Input,
+            request: $request,
+            latestUserText: $this->latestUserText($request),
+        );
+
+        foreach ($this->config->inputGuardrails as $guardrail) {
+            $result = $guardrail->check($input);
+            if ($result->tripped) {
+                throw new GuardrailTrippedException(
+                    $guardrail->name(),
+                    GuardrailStage::Input,
+                    $result->reason ?? '',
+                    $result->metadata,
+                );
+            }
+        }
+    }
+
+    /**
+     * Runs every {@see AgentConfig::$outputGuardrails}, in order, against the run's final response, before it is
+     * appended to memory or returned. First trip wins and throws; the final message is never appended to memory.
+     * Earlier tool-turn messages of the same run were already appended by {@see runToolTurn()} and stay in memory.
+     */
+    private function runOutputGuardrails(InternalResponse $response, InternalRequest $request): void
+    {
+        if ($this->config->outputGuardrails === []) {
+            return;
+        }
+
+        $input = new GuardrailInput(
+            stage: GuardrailStage::Output,
+            request: $request,
+            response: $response,
+        );
+
+        foreach ($this->config->outputGuardrails as $guardrail) {
+            $result = $guardrail->check($input);
+            if ($result->tripped) {
+                throw new GuardrailTrippedException(
+                    $guardrail->name(),
+                    GuardrailStage::Output,
+                    $result->reason ?? '',
+                    $result->metadata,
+                );
+            }
+        }
+    }
+
+    private function latestUserText(InternalRequest $request): ?string
+    {
+        for ($i = count($request->messages) - 1; $i >= 0; $i--) {
+            $message = $request->messages[$i];
+            if ($message->role === \MacroLLM\Message\Role::User && is_string($message->content)) {
+                return $message->content;
+            }
+        }
+
+        return null;
     }
 
     /**

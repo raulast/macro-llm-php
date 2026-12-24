@@ -225,6 +225,23 @@ final class UiMessageStreamTest extends TestCase
         $this->assertSame('boom detail', $error['errorText']);
     }
 
+    public function test_a_guardrail_trip_becomes_the_generic_error_part(): void
+    {
+        $llm = $this->makeLLM([$this->sseResponse($this->sseText('forbidden'))]);
+        $guardrail = new \MacroLLM\Guardrail\CallbackGuardrail(
+            'block-output',
+            fn () => \MacroLLM\Guardrail\GuardrailResult::trip('bad output'),
+        );
+        $agent = $llm->agent(new AgentConfig(provider: 'openai', outputGuardrails: [$guardrail]));
+
+        $parts = $this->collectParts(UiMessageStream::fromAgent($agent, 'hello'));
+        $types = $this->types($parts);
+
+        $this->assertContains('error', $types);
+        $errorPart = $parts[array_search('error', $types, true)];
+        $this->assertSame('An error occurred.', $errorPart['errorText']);
+    }
+
     public function test_finish_metadata_carries_usage_and_cost(): void
     {
         $llm = $this->makeLLM([$this->sseResponse($this->sseText('Hi'))]);
