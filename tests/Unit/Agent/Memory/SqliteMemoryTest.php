@@ -295,4 +295,54 @@ final class SqliteMemoryTest extends TestCase
         $this->assertSame('hi', $history[0]->content);
         $this->assertNull($history[0]->providerState);
     }
+
+    private function createPreProviderStateSchema(): void
+    {
+        $pdo = new \PDO('sqlite:' . $this->dbPath);
+        $pdo->exec('CREATE TABLE messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT,
+            tool_calls_json TEXT,
+            tool_call_id TEXT,
+            name TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )');
+        // The index the previous SqliteMemory also created, so the only write left for the new code is the ALTER.
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_cid ON messages (conversation_id)');
+        $pdo->exec("INSERT INTO messages (conversation_id, role, content) VALUES ('conv-1', 'assistant', 'hi')");
+        unset($pdo);
+    }
+
+    /**
+     * A database that needs the migration but cannot be written must fail when the memory is built, with the real
+     * cause — not pass silently and break later in getHistory() with "no such column".
+     */
+    public function test_a_read_only_database_that_needs_the_migration_fails_at_construction_with_the_real_cause(): void
+    {
+        $this->createPreProviderStateSchema();
+        chmod($this->dbPath, 0444);
+
+        try {
+            $this->memory();
+            $this->fail('Expected the migration failure to surface at construction.');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('readonly', $e->getMessage());
+        } finally {
+            chmod($this->dbPath, 0644);
+        }
+    }
+
+    public function test_an_already_migrated_read_only_database_still_opens_and_reads(): void
+    {
+        $this->memory()->append(\MacroLLM\Message\InternalMessage::user('kept'));
+        chmod($this->dbPath, 0444);
+
+        try {
+            $this->assertSame('kept', $this->memory()->getHistory()[0]->content);
+        } finally {
+            chmod($this->dbPath, 0644);
+        }
+    }
 }

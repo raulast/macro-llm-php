@@ -103,12 +103,13 @@ final class SqliteMemory implements ConversationMemoryInterface
         ');
         $this->pdo->exec('CREATE INDEX IF NOT EXISTS idx_cid ON messages (conversation_id)');
 
-        // A database created before T7b lacks this column; CREATE TABLE IF NOT EXISTS above does not add it to
-        // an existing table, so it is added here, idempotently, for data that predates this field.
-        try {
+        // A database created before provider state existed lacks this column; CREATE TABLE IF NOT EXISTS above does
+        // not add it to an existing table. The column is checked first so the ALTER only runs when needed, and any
+        // failure it raises (read-only file, disk full, lock) surfaces here with its real cause instead of being
+        // mistaken for "column already exists" and breaking getHistory() later.
+        $columns = array_column($this->pdo->query('PRAGMA table_info(messages)')->fetchAll(\PDO::FETCH_ASSOC), 'name');
+        if (!in_array('provider_state_json', $columns, true)) {
             $this->pdo->exec('ALTER TABLE messages ADD COLUMN provider_state_json TEXT');
-        } catch (\PDOException) {
-            // Column already exists.
         }
     }
 }

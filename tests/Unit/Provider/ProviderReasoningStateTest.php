@@ -91,6 +91,36 @@ final class ProviderReasoningStateTest extends TestCase
         ], $assistantMessage['content']);
     }
 
+    /**
+     * The edge cases the official rule names: several thinking blocks, a thinking block whose text is empty
+     * (display "omitted") but carries a signature, and a turn with thinking, text and tool_use together.
+     * Every block must go back unmodified, in order, before the text and the tool_use.
+     */
+    public function test_anthropic_resends_two_blocks_an_empty_signed_one_and_keeps_text_before_tool_use(): void
+    {
+        $provider = $this->anthropic();
+
+        $message = InternalMessage::assistant(
+            'Checking the weather.',
+            [new ToolCall('tc_1', 'get_weather', ['city' => 'Rosario'])],
+            [
+                'anthropic' => [
+                    ['type' => 'thinking', 'thinking' => 'first', 'signature' => 'sig-1'],
+                    ['type' => 'thinking', 'thinking' => '', 'signature' => 'sig-2'],
+                ],
+            ],
+        );
+
+        $payload = $provider->toPayload(new InternalRequest(messages: [InternalMessage::user('Weather?'), $message]));
+
+        $this->assertEquals([
+            ['type' => 'thinking', 'thinking' => 'first', 'signature' => 'sig-1'],
+            ['type' => 'thinking', 'thinking' => '', 'signature' => 'sig-2'],
+            ['type' => 'text', 'text' => 'Checking the weather.'],
+            ['type' => 'tool_use', 'id' => 'tc_1', 'name' => 'get_weather', 'input' => (object) ['city' => 'Rosario']],
+        ], $payload['messages'][1]['content']);
+    }
+
     public function test_anthropic_to_payload_without_provider_state_maps_exactly_as_before(): void
     {
         $provider = $this->anthropic();
