@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace MacroLLM\Provider;
 
+use MacroLLM\Batch\BatchJob;
+use MacroLLM\Batch\BatchResult;
+use MacroLLM\Batch\BatchStatus;
+use MacroLLM\Contract\BatchProviderInterface;
+use MacroLLM\Exception\BatchValidationException;
 use MacroLLM\Message\ContentPart;
 use MacroLLM\Message\ContentPartType;
 use MacroLLM\Exception\StructuredOutputUnsupportedException;
@@ -22,8 +27,11 @@ use MacroLLM\Tool\ToolCall;
 use MacroLLM\Tool\ToolDefinition;
 use MacroLLM\Tool\ToolWire;
 
-class AnthropicProvider extends AbstractProvider
+class AnthropicProvider extends AbstractProvider implements BatchProviderInterface
 {
+    private const BATCH_MAX_REQUESTS = 100_000;
+    private const BATCH_MAX_BODY_BYTES = 256 * 1024 * 1024;
+
     /**
      * Models that reject BOTH `any` and `tool` tool_choice with a 400, regardless of thinking settings
      * (L2). Matched by model id prefix against the configured default model.
@@ -801,6 +809,129 @@ class AnthropicProvider extends AbstractProvider
             cacheWrite5mTokens: $write5m,
             cacheWrite1hTokens: $write1h,
             webSearchRequests: $webSearchRequests,
+        );
+    }
+
+    /**
+     * S5/L5: each request is built through this provider's own {@see toPayload()}, so every chat() option
+     * (caching, documents, tool_choice, etc.) maps identically here; whatever `toPayload()` would reject is
+     * rejected the same way, before anything is sent. `stream` is removed; Anthropic rejects it async
+     * otherwise, but this package refuses it up front instead.
+     *
+     * @param array<string, \MacroLLM\Message\InternalRequest> $requestsByCustomId
+     */
+    public function submitBatch(array $requestsByCustomId): BatchJob
+    {
+        if (count($requestsByCustomId) > self::BATCH_MAX_REQUESTS) {
+            throw new BatchValidationException(sprintf(
+                'Anthropic batches allow at most %d requests, got %d.',
+                self::BATCH_MAX_REQUESTS,
+                count($requestsByCustomId),
+            ));
+        }
+
+        $requests = [];
+        $model = null;
+
+        foreach ($requestsByCustomId as $customId => $request) {
+            $customId = (string) $customId;
+            if (!preg_match('/^[a-zA-Z0-9_-]{1,64}$/', $customId)) {
+                throw new BatchValidationException("Anthropic custom_id \"{$customId}\" must match ^[a-zA-Z0-9_-]{1,64}\$.");
+            }
+            if ($request->stream) {
+                throw new BatchValidationException("Batch request \"{$customId}\" must not set stream.");
+            }
+
+            $params = $this->toPayload($request);
+            unset($params['stream']);
+            $model ??= $params['model'] ?? null;
+            $requests[] = ['custom_id' => $customId, 'params' => $params];
+        }
+
+        if ($requests === []) {
+            throw new BatchValidationException('A batch must contain at least one request.');
+        }
+
+        $body = ['requests' => $requests];
+        if (strlen((string) json_encode($body)) > self::BATCH_MAX_BODY_BYTES) {
+            throw new BatchValidationException('Anthropic batches allow at most 256 MB per request body.');
+        }
+
+        $data = $this->httpClient($this->config->timeout ?? 60)->post('/messages/batches', $body);
+
+        return $this->toBatchJob($data, $model);
+    }
+
+    public function fetchBatchStatus(string $id): BatchJob
+    {
+        $data = $this->httpClient($this->config->timeout ?? 60)->getJson("/messages/batches/{$id}");
+
+        return $this->toBatchJob($data, null);
+    }
+
+    public function cancelBatch(string $id): BatchJob
+    {
+        $data = $this->httpClient($this->config->timeout ?? 60)->post("/messages/batches/{$id}/cancel", []);
+
+        return $this->toBatchJob($data, null);
+    }
+
+    /** @return iterable<BatchResult> */
+    public function fetchBatchResults(BatchJob $job): iterable
+    {
+        $raw = $this->httpClient($this->config->timeout ?? 60)->getRaw("/messages/batches/{$job->id}/results");
+
+        foreach (preg_split('/\r?\n/', trim($raw)) as $line) {
+            if ($line === '') {
+                continue;
+            }
+            yield $this->batchResultFromLine(json_decode($line, true) ?? []);
+        }
+    }
+
+    /** @param array<string, mixed> $line */
+    private function batchResultFromLine(array $line): BatchResult
+    {
+        $customId = $line['custom_id'] ?? '';
+        $result = $line['result'] ?? [];
+        $type = $result['type'] ?? 'errored';
+
+        if ($type === 'succeeded') {
+            $message = $result['message'] ?? [];
+
+            return new BatchResult(
+                $customId,
+                response: $this->toResponse($message),
+                model: $message['model'] ?? null,
+                raw: $line,
+            );
+        }
+
+        if ($type === 'errored') {
+            $error = $result['error'] ?? [];
+
+            return new BatchResult($customId, errorType: $error['type'] ?? 'error', errorMessage: $error['message'] ?? null, raw: $line);
+        }
+
+        // canceled / expired: no message body, no structured error (L5).
+        return new BatchResult($customId, errorType: $type, errorMessage: "Request {$type}.", raw: $line);
+    }
+
+    /** @param array<string, mixed> $data */
+    private function toBatchJob(array $data, ?string $fallbackModel): BatchJob
+    {
+        $raw = $data['processing_status'] ?? 'in_progress';
+
+        return new BatchJob(
+            id: $data['id'] ?? '',
+            provider: $this->name(),
+            model: $fallbackModel,
+            status: BatchStatus::fromAnthropic($raw),
+            rawStatus: $raw,
+            requestCounts: $data['request_counts'] ?? [],
+            createdAt: isset($data['created_at']) ? new \DateTimeImmutable($data['created_at']) : null,
+            expiresAt: isset($data['expires_at']) ? new \DateTimeImmutable($data['expires_at']) : null,
+            raw: $data,
         );
     }
 

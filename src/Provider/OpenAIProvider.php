@@ -11,7 +11,10 @@ use MacroLLM\Contract\ImageProviderInterface;
 final class OpenAIProvider extends OpenAICompatibleProvider implements
     EmbeddingProviderInterface,
     ImageProviderInterface,
-    AudioProviderInterface
+    AudioProviderInterface,
+    // Only OpenAI's own API has /v1/batches: the batch methods live in OpenAICompatibleProvider, but the other
+    // compatible servers (Ollama, Groq, ...) and Azure do not advertise the capability.
+    \MacroLLM\Contract\BatchProviderInterface
 {
     use OpenAICapabilitiesTrait;
 

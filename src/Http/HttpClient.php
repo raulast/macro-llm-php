@@ -107,6 +107,22 @@ final class HttpClient
         ));
     }
 
+    /** JSON GET → decoded array. Raises {@see ProviderRequestException} on failure, unlike {@see get()}. */
+    public function getJson(string $path): array
+    {
+        return $this->decode($this->request(
+            fn (): ResponseInterface => $this->client->get(ltrim($path, '/')),
+        ));
+    }
+
+    /** GET → the response body UNPARSED (batch results JSONL is not a single JSON document). */
+    public function getRaw(string $path): string
+    {
+        return (string) $this->request(
+            fn (): ResponseInterface => $this->client->get(ltrim($path, '/')),
+        )->getBody();
+    }
+
     /** JSON GET → decoded array. Returns [] silently on any failure. */
     public function get(string $path): array
     {

@@ -24,11 +24,28 @@ final readonly class Cost
         public string $currency = 'USD',
         /** Server tool usage cost (e.g. Anthropic web search, $10/1,000 searches), already included in `total`. */
         public float $toolCost = 0.0,
+        /** Batch API (S5/L5): 50% of standard pricing, already applied to every field above. */
+        public bool $batch = false,
     ) {}
 
     public static function zero(string $priceAsOf): self
     {
         return new self(0.0, 0.0, 0.0, $priceAsOf, false);
+    }
+
+    /** Halves every cost component for the Batch API discount (S5/L5), stacking with any cache discount already applied. */
+    public function asBatch(): self
+    {
+        return new self(
+            inputCost: round($this->inputCost / 2, 6),
+            outputCost: round($this->outputCost / 2, 6),
+            total: round($this->total / 2, 6),
+            priceAsOf: $this->priceAsOf,
+            isUpperBound: $this->isUpperBound,
+            currency: $this->currency,
+            toolCost: round($this->toolCost / 2, 6),
+            batch: true,
+        );
     }
 
     /** Sums two costs produced under the same currency; used to aggregate an agent run across turns. */
@@ -42,6 +59,7 @@ final readonly class Cost
             isUpperBound: $this->isUpperBound || $other->isUpperBound,
             currency: $this->currency,
             toolCost: round($this->toolCost + $other->toolCost, 6),
+            batch: $this->batch || $other->batch,
         );
     }
 }

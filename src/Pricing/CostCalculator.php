@@ -19,7 +19,7 @@ final class CostCalculator
     {
     }
 
-    public function forResponse(string $provider, ?string $model, Usage $usage, ?\DateTimeInterface $at = null): ?Cost
+    public function forResponse(string $provider, ?string $model, Usage $usage, ?\DateTimeInterface $at = null, bool $batch = false): ?Cost
     {
         if (in_array(strtolower($provider), self::LOCAL_PROVIDERS, true)) {
             return Cost::zero(DefaultPrices::AS_OF);
@@ -54,6 +54,9 @@ final class CostCalculator
         // never computed here (toolCost stays 0 for every provider but Anthropic in costFor()) — documented in
         // references/web-search.md, not silently guessed as free.
 
-        return $price->costFor($usage, DefaultPrices::AS_OF, $isUpperBound, $providerLower);
+        $cost = $price->costFor($usage, DefaultPrices::AS_OF, $isUpperBound, $providerLower);
+
+        // Batch API (S5/L5): 50% of standard pricing, stacks with caching.
+        return $batch ? $cost->asBatch() : $cost;
     }
 }

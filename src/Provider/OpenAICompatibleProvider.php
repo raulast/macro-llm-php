@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace MacroLLM\Provider;
 
+use MacroLLM\Batch\BatchJob;
+use MacroLLM\Batch\BatchResult;
+use MacroLLM\Batch\BatchStatus;
+use MacroLLM\Exception\BatchValidationException;
+use MacroLLM\Http\HttpClient;
 use MacroLLM\Message\ContentPart;
 use MacroLLM\Message\ContentPartType;
 use MacroLLM\Message\FinishReason;
@@ -30,6 +35,9 @@ use MacroLLM\Tool\ToolWire;
  */
 class OpenAICompatibleProvider extends AbstractProvider
 {
+    private const BATCH_MAX_REQUESTS = 50_000;
+    private const BATCH_MAX_BODY_BYTES = 200 * 1024 * 1024;
+
     public function name(): string
     {
         return 'openai-compatible';
@@ -540,5 +548,156 @@ class OpenAICompatibleProvider extends AbstractProvider
             'content_filter' => FinishReason::ContentFilter,
             default => FinishReason::Stop,
         };
+    }
+
+    /**
+     * S5/L5: one JSONL line per request, each body built through this provider's own {@see toPayload()} so
+     * every chat() option maps identically; `stream`/`stream_options` are removed (batches reject streaming).
+     * OpenAI allows only one model per file (L5), enforced here rather than left for the API to reject.
+     *
+     * @param array<string, \MacroLLM\Message\InternalRequest> $requestsByCustomId
+     */
+    public function submitBatch(array $requestsByCustomId): BatchJob
+    {
+        if (count($requestsByCustomId) > self::BATCH_MAX_REQUESTS) {
+            throw new BatchValidationException(sprintf(
+                'OpenAI batches allow at most %d requests, got %d.',
+                self::BATCH_MAX_REQUESTS,
+                count($requestsByCustomId),
+            ));
+        }
+
+        $lines = [];
+        $model = null;
+
+        foreach ($requestsByCustomId as $customId => $request) {
+            $customId = (string) $customId;
+            if ($request->stream) {
+                throw new BatchValidationException("Batch request \"{$customId}\" must not set stream.");
+            }
+
+            $payload = $this->toPayload($request);
+            unset($payload['stream'], $payload['stream_options']);
+
+            $model ??= $payload['model'];
+            if ($payload['model'] !== $model) {
+                throw new BatchValidationException('OpenAI batch files may contain only one model per file.');
+            }
+
+            $lines[] = json_encode(['custom_id' => $customId, 'method' => 'POST', 'url' => '/v1/chat/completions', 'body' => $payload]);
+        }
+
+        if ($lines === []) {
+            throw new BatchValidationException('A batch must contain at least one request.');
+        }
+
+        $jsonl = implode("\n", $lines) . "\n";
+        if (strlen($jsonl) > self::BATCH_MAX_BODY_BYTES) {
+            throw new BatchValidationException('OpenAI batch files allow at most 200 MB.');
+        }
+
+        $http = $this->httpClient($this->config->timeout ?? 60);
+        $uploaded = $http->postMultipart('/files', [
+            ['name' => 'purpose', 'contents' => 'batch'],
+            ['name' => 'file', 'contents' => $jsonl, 'filename' => 'batch.jsonl'],
+        ]);
+
+        $data = $http->post('/batches', [
+            'input_file_id' => $uploaded['id'] ?? null,
+            'endpoint' => '/v1/chat/completions',
+            'completion_window' => '24h',
+        ]);
+
+        return $this->toBatchJob($data, $model);
+    }
+
+    public function fetchBatchStatus(string $id): BatchJob
+    {
+        $data = $this->httpClient($this->config->timeout ?? 60)->getJson("/batches/{$id}");
+
+        return $this->toBatchJob($data, null);
+    }
+
+    public function cancelBatch(string $id): BatchJob
+    {
+        $data = $this->httpClient($this->config->timeout ?? 60)->post("/batches/{$id}/cancel", []);
+
+        return $this->toBatchJob($data, null);
+    }
+
+    /** @return iterable<BatchResult> */
+    public function fetchBatchResults(BatchJob $job): iterable
+    {
+        $http = $this->httpClient($this->config->timeout ?? 60);
+
+        $outputFileId = $job->raw['output_file_id'] ?? null;
+        if ($outputFileId !== null) {
+            foreach ($this->batchFileLines($http, $outputFileId) as $line) {
+                yield $this->batchResultFromOutputLine($line);
+            }
+        }
+
+        $errorFileId = $job->raw['error_file_id'] ?? null;
+        if ($errorFileId !== null) {
+            foreach ($this->batchFileLines($http, $errorFileId) as $line) {
+                yield $this->batchResultFromErrorLine($line);
+            }
+        }
+    }
+
+    /** @return \Generator<int, array<string, mixed>> */
+    private function batchFileLines(HttpClient $http, string $fileId): \Generator
+    {
+        $raw = $http->getRaw("/files/{$fileId}/content");
+
+        foreach (preg_split('/\r?\n/', trim($raw)) as $line) {
+            if ($line === '') {
+                continue;
+            }
+            yield json_decode($line, true) ?? [];
+        }
+    }
+
+    /** @param array<string, mixed> $line */
+    private function batchResultFromOutputLine(array $line): BatchResult
+    {
+        $customId = $line['custom_id'] ?? '';
+        $response = $line['response'] ?? null;
+
+        if ($response !== null && ($response['status_code'] ?? null) === 200) {
+            $body = $response['body'] ?? [];
+
+            return new BatchResult($customId, response: $this->toResponse($body), model: $body['model'] ?? null, raw: $line);
+        }
+
+        $error = $line['error'] ?? ($response['body']['error'] ?? null) ?? [];
+
+        return new BatchResult($customId, errorType: $error['code'] ?? $error['type'] ?? 'error', errorMessage: $error['message'] ?? null, raw: $line);
+    }
+
+    /** @param array<string, mixed> $line */
+    private function batchResultFromErrorLine(array $line): BatchResult
+    {
+        $error = $line['error'] ?? [];
+
+        return new BatchResult($line['custom_id'] ?? '', errorType: $error['code'] ?? 'error', errorMessage: $error['message'] ?? null, raw: $line);
+    }
+
+    /** @param array<string, mixed> $data */
+    private function toBatchJob(array $data, ?string $fallbackModel): BatchJob
+    {
+        $raw = $data['status'] ?? 'validating';
+
+        return new BatchJob(
+            id: $data['id'] ?? '',
+            provider: $this->name(),
+            model: $fallbackModel,
+            status: BatchStatus::fromOpenAI($raw),
+            rawStatus: $raw,
+            requestCounts: $data['request_counts'] ?? [],
+            createdAt: isset($data['created_at']) ? (new \DateTimeImmutable())->setTimestamp((int) $data['created_at']) : null,
+            expiresAt: isset($data['expires_at']) ? (new \DateTimeImmutable())->setTimestamp((int) $data['expires_at']) : null,
+            raw: $data,
+        );
     }
 }

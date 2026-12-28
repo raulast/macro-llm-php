@@ -654,6 +654,106 @@ final class MacroLLM
     }
 
     /**
+     * Submits one batch (S5/L5): up to 50% cheaper, results within a provider-defined window.
+     * The provider must implement BatchProviderInterface.
+     *
+     * @param array<string, InternalRequest> $requestsByCustomId
+     */
+    public function batchSubmit(array $requestsByCustomId, ?string $provider = null): \MacroLLM\Batch\BatchJob
+    {
+        $name = $provider ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+        $instance = $this->providers->get($name);
+
+        if (!$instance instanceof \MacroLLM\Contract\BatchProviderInterface) {
+            throw new \RuntimeException("Provider '{$name}' does not support batch submission. Use a provider that implements BatchProviderInterface.");
+        }
+
+        return $this->observeCapability(
+            'batch',
+            $name,
+            $this->config->provider($name)?->defaultModel,
+            fn (): \MacroLLM\Batch\BatchJob => $instance->submitBatch($requestsByCustomId),
+        );
+    }
+
+    /** Polls a batch's status. `$provider` defaults to the job's own provider when a BatchJob is passed. */
+    public function batchStatus(\MacroLLM\Batch\BatchJob|string $id, ?string $provider = null): \MacroLLM\Batch\BatchJob
+    {
+        $jobId = $id instanceof \MacroLLM\Batch\BatchJob ? $id->id : $id;
+        $name = $provider ?? ($id instanceof \MacroLLM\Batch\BatchJob ? $id->provider : null)
+            ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+        $instance = $this->providers->get($name);
+
+        if (!$instance instanceof \MacroLLM\Contract\BatchProviderInterface) {
+            throw new \RuntimeException("Provider '{$name}' does not support batch status. Use a provider that implements BatchProviderInterface.");
+        }
+
+        return $this->observeCapability(
+            'batch',
+            $name,
+            $this->config->provider($name)?->defaultModel,
+            fn (): \MacroLLM\Batch\BatchJob => $instance->fetchBatchStatus($jobId),
+        );
+    }
+
+    /** Cancels a batch. `$provider` defaults to the job's own provider when a BatchJob is passed. */
+    public function batchCancel(\MacroLLM\Batch\BatchJob|string $id, ?string $provider = null): \MacroLLM\Batch\BatchJob
+    {
+        $jobId = $id instanceof \MacroLLM\Batch\BatchJob ? $id->id : $id;
+        $name = $provider ?? ($id instanceof \MacroLLM\Batch\BatchJob ? $id->provider : null)
+            ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+        $instance = $this->providers->get($name);
+
+        if (!$instance instanceof \MacroLLM\Contract\BatchProviderInterface) {
+            throw new \RuntimeException("Provider '{$name}' does not support batch cancel. Use a provider that implements BatchProviderInterface.");
+        }
+
+        return $this->observeCapability(
+            'batch',
+            $name,
+            $this->config->provider($name)?->defaultModel,
+            fn (): \MacroLLM\Batch\BatchJob => $instance->cancelBatch($jobId),
+        );
+    }
+
+    /**
+     * Lazily iterates a batch's results, matched by custom id, pricing each successful response at 50% of
+     * standard cost (S5/L5, stacks with caching) using the model the PROVIDER reports for that result line
+     * (not the job's, since OpenAI's output lines carry it per-line and Anthropic's succeeded messages do too).
+     *
+     * @return iterable<\MacroLLM\Batch\BatchResult>
+     */
+    public function batchResults(\MacroLLM\Batch\BatchJob $job): iterable
+    {
+        $instance = $this->providers->get($job->provider);
+
+        if (!$instance instanceof \MacroLLM\Contract\BatchProviderInterface) {
+            throw new \RuntimeException("Provider '{$job->provider}' does not support batch results. Use a provider that implements BatchProviderInterface.");
+        }
+
+        $requestId = self::newRequestId();
+        $context = ['capability' => 'batch'];
+        $this->emit(Observation::request($requestId, $job->provider, $job->model, $context));
+        $start = microtime(true);
+
+        try {
+            foreach ($instance->fetchBatchResults($job) as $result) {
+                if ($result->response !== null) {
+                    $cost = $this->costCalculator->forResponse($job->provider, $result->model ?? $job->model, $result->response->usage, batch: true);
+                    $result = $result->withResponse($result->response->withCost($cost));
+                }
+                yield $result;
+            }
+            $durationMs = (microtime(true) - $start) * 1000;
+            $this->emit(Observation::response($requestId, $job->provider, $job->model, $durationMs, context: $context));
+        } catch (\Throwable $e) {
+            $durationMs = (microtime(true) - $start) * 1000;
+            $this->emit(Observation::error($requestId, $job->provider, $job->model, $durationMs, $e, context: $context));
+            throw $e;
+        }
+    }
+
+    /**
      * Returns the list of available models for the given provider.
      * Falls back to global default provider when $provider is null.
      * Returns an empty array if no provider is available.
