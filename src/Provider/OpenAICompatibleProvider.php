@@ -71,10 +71,36 @@ class OpenAICompatibleProvider extends AbstractProvider
         }
 
         if ($request->options !== null) {
+            $this->assertToolChoiceValid($request->options, $request->tools);
             $payload = array_merge($payload, $this->mapGenerationOptions($request->options));
         }
 
         return $payload;
+    }
+
+    /**
+     * `tool(name)` must name a tool present in the request's `tools`: validated before any wire shape is
+     * built, shared by every provider's own `toPayload()`.
+     *
+     * @param  \MacroLLM\Tool\ToolDefinition[]  $tools
+     */
+    private function assertToolChoiceValid(\MacroLLM\Message\GenerationOptions $options, array $tools): void
+    {
+        $toolChoice = $options->toolChoice;
+        if ($toolChoice === null || $toolChoice->type !== 'tool') {
+            return;
+        }
+
+        foreach ($tools as $tool) {
+            if ($tool->name === $toolChoice->toolName) {
+                return;
+            }
+        }
+
+        throw new \MacroLLM\Exception\InvalidGenerationOptionsException(sprintf(
+            'toolChoice names tool "%s", which is not among the request\'s tools.',
+            $toolChoice->toolName,
+        ));
     }
 
     /** @return array<string, mixed> */
@@ -99,6 +125,17 @@ class OpenAICompatibleProvider extends AbstractProvider
         }
         if ($options->reasoningEffort !== null) {
             $mapped['reasoning_effort'] = $options->reasoningEffort;
+        }
+        if ($options->toolChoice !== null) {
+            $mapped['tool_choice'] = match ($options->toolChoice->type) {
+                'auto' => 'auto',
+                'required' => 'required',
+                'none' => 'none',
+                'tool' => ['type' => 'function', 'function' => ['name' => $options->toolChoice->toolName]],
+            };
+        }
+        if ($options->parallelToolCalls !== null) {
+            $mapped['parallel_tool_calls'] = $options->parallelToolCalls;
         }
 
         return $mapped;

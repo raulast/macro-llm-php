@@ -28,7 +28,8 @@ to a file under that tree (for example `MacroLLM\Message\InternalRequest` maps t
 | `ContentPartType` (enum) | `MacroLLM\Message` | Text\|ImageUrl\|ImageBase64\|ImageMedia\|Audio |
 | `MediaFile` | `MacroLLM\Message` | File (image or audio) passed by path, base64, or URL; converted to whatever each provider accepts |
 | `ResponseFormat` | `MacroLLM\Message` | Structured output — JSON or JSON Schema enforcement |
-| `GenerationOptions` | `MacroLLM\Message` | Generation parameters: `temperature`, `maxTokens`, `topP`, `stop`, `seed` |
+| `GenerationOptions` | `MacroLLM\Message` | Generation parameters: `temperature`, `maxTokens`, `topP`, `stop`, `seed`, `toolChoice`, `parallelToolCalls` |
+| `ToolChoice` | `MacroLLM\Message` | Uniform tool-call forcing: `auto()`, `required()`, `none()`, `tool(name)` |
 | `ToolDefinition` | `MacroLLM\Tool` | Tool name+schema+callable |
 | `ToolCall` | `MacroLLM\Tool` | Model-issued tool invocation |
 | `ToolWire` | `MacroLLM\Tool` | Wire shapes: empty schema maps (`properties`, `$defs`, ...) encode as `{}`; tool-call `arguments` accepted as JSON string or decoded object |
@@ -259,6 +260,20 @@ with no `GenerationOptions` at all, a provider payload is identical to one built
 
 Gemini merges these keys into whatever `generationConfig` the request already needed (e.g. a
 `responseSchema` for structured output) rather than replacing it.
+
+### `toolChoice` + `parallelToolCalls` (S1)
+
+| Provider | `toolChoice` | `parallelToolCalls` |
+|---|---|---|
+| OpenAI-compatible | `tool_choice`: `"auto"`\|`"required"`\|`"none"`\|`{type:function,function:{name}}` | `parallel_tool_calls` (boolean) |
+| Anthropic | `tool_choice`: `{type:auto}`\|`{type:any}`\|`{type:none}`\|`{type:tool,name}`. `required`/`tool` throw `InvalidGenerationOptionsException` before sending on Fable 5.2/5.1, Mythos 5.2/5.1, Opus 5.6/5.5, Sonnet 5.6/5.5 (model id prefix match) — these models 400 on forced tool use; use `auto()` instead | `false` sets `disable_parallel_tool_use: true` **inside** `tool_choice` (defaulting it to `{type:auto}` when no toolChoice was given); `true` adds nothing |
+| Gemini | `toolConfig.functionCallingConfig.mode`: `AUTO`\|`ANY`\|`NONE`; `tool(name)` adds `mode: ANY, allowedFunctionNames: [name]` | **unsupported** — throws `UnsupportedGenerationOptionException` (no documented control) |
+| Cohere | **unsupported** — throws `UnsupportedGenerationOptionException` (no verified mapping) | **unsupported** — throws `UnsupportedGenerationOptionException` |
+
+`ToolChoice::tool($name)` must name a tool present in the request's `tools`, or every provider throws
+`InvalidGenerationOptionsException` before sending. In an `Agent` run, `toolChoice` is applied only to the
+first model turn: later turns strip it automatically so a forced tool call cannot make the tool loop run
+forever; `parallelToolCalls` is unaffected and applies to every turn.
 
 A provider `extra_body` field that names the same key `GenerationOptions` builds (e.g. `temperature`)
 raises the existing `ExtraBodyConflictException` — the two are mutually exclusive per field, per request.

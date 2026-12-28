@@ -94,9 +94,61 @@ final class GeminiProvider extends AbstractProvider implements
             if ($generationOptions !== []) {
                 $payload['generationConfig'] = array_merge($payload['generationConfig'] ?? [], $generationOptions);
             }
+
+            $toolConfig = $this->mapToolConfig($request->options, $request->tools);
+            if ($toolConfig !== null) {
+                $payload['toolConfig'] = $toolConfig;
+            }
         }
 
         return $payload;
+    }
+
+    /**
+     * S1: `toolConfig.functionCallingConfig.mode` AUTO|ANY|NONE, `allowedFunctionNames` for tool(name) (L2).
+     * Gemini documents no parallel-calling flag, so any explicit {@see GenerationOptions::$parallelToolCalls}
+     * value is refused rather than silently ignored.
+     *
+     * @param  \MacroLLM\Tool\ToolDefinition[]  $tools
+     * @return array<string, mixed>|null
+     */
+    private function mapToolConfig(\MacroLLM\Message\GenerationOptions $options, array $tools): ?array
+    {
+        if ($options->parallelToolCalls !== null) {
+            throw new UnsupportedGenerationOptionException('gemini', 'parallelToolCalls');
+        }
+
+        if ($options->toolChoice === null) {
+            return null;
+        }
+
+        $tc = $options->toolChoice;
+
+        if ($tc->type === 'tool') {
+            $found = false;
+            foreach ($tools as $tool) {
+                if ($tool->name === $tc->toolName) {
+                    $found = true;
+                    break;
+                }
+            }
+            if (!$found) {
+                throw new \MacroLLM\Exception\InvalidGenerationOptionsException(sprintf(
+                    'toolChoice names tool "%s", which is not among the request\'s tools.',
+                    $tc->toolName,
+                ));
+            }
+
+            return ['functionCallingConfig' => ['mode' => 'ANY', 'allowedFunctionNames' => [$tc->toolName]]];
+        }
+
+        $mode = match ($tc->type) {
+            'auto' => 'AUTO',
+            'required' => 'ANY',
+            'none' => 'NONE',
+        };
+
+        return ['functionCallingConfig' => ['mode' => $mode]];
     }
 
     /** @return array<string, mixed> */

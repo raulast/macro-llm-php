@@ -110,6 +110,14 @@ final class CohereProvider extends AbstractProvider implements
             if ($request->options->includeReasoning !== null) {
                 throw new UnsupportedGenerationOptionException('cohere', 'includeReasoning');
             }
+            // No verified mapping for tool_choice/parallel_tool_calls on Chat v2 (S1, L2): refused rather
+            // than guessed.
+            if ($request->options->toolChoice !== null) {
+                throw new UnsupportedGenerationOptionException('cohere', 'toolChoice');
+            }
+            if ($request->options->parallelToolCalls !== null) {
+                throw new UnsupportedGenerationOptionException('cohere', 'parallelToolCalls');
+            }
             $payload = array_merge($payload, $this->mapGenerationOptions($request->options));
         }
 

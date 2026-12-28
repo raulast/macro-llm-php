@@ -26,6 +26,8 @@ final class GenerationOptions
         public readonly ?int $seed = null,
         public readonly ?string $reasoningEffort = null,
         public readonly ?bool $includeReasoning = null,
+        public readonly ?ToolChoice $toolChoice = null,
+        public readonly ?bool $parallelToolCalls = null,
     ) {
         if ($temperature !== null && ($temperature < 0.0 || $temperature > 2.0)) {
             throw new InvalidGenerationOptionsException(

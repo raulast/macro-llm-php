@@ -243,6 +243,32 @@ foreach ($agent->stream('What is the weather in Bogota?') as $chunk) {
 }
 ```
 
+## Forcing a tool, and parallel calls
+
+`GenerationOptions::$toolChoice` (a `ToolChoice`) forces or forbids tool use; `$parallelToolCalls`
+controls whether several tool calls may come back in one turn. See `core-types.md`'s S1 table for the
+full per-provider mapping.
+
+```php
+use MacroLLM\Message\GenerationOptions;
+use MacroLLM\Message\ToolChoice;
+
+$agent = $llm->agent(new AgentConfig(
+    provider: 'openai',
+    tools: [$weatherTool],
+    options: new GenerationOptions(toolChoice: ToolChoice::tool('get_weather'), parallelToolCalls: false),
+));
+```
+
+In an agent run, `toolChoice` applies only to the FIRST model turn: once that turn's tool calls are
+executed, later turns are sent without it, so a forced call cannot make the loop run forever.
+`parallelToolCalls` is unaffected and applies to every turn.
+
+On Anthropic, `ToolChoice::required()` and `ToolChoice::tool()` throw `InvalidGenerationOptionsException`
+before sending on a fixed list of current models (Claude Fable 5.2/5.1, Mythos 5.2/5.1, Opus 5.6/5.5,
+Sonnet 5.6/5.5 — matched by model id prefix) that reject forced tool use with a 400 regardless of
+reasoning/thinking settings; use `ToolChoice::auto()` on those models instead.
+
 ## See also
 
 - `recipes-basic.md` — standalone setup, provider swapping, streaming, and tool calling.

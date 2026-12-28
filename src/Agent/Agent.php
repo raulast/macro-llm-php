@@ -77,7 +77,8 @@ final class Agent
         do {
             $stepIteration++;
 
-            $response = $this->llm->chat($this->fitForSending($request, $config), $providerName);
+            $turnRequest = $stepIteration === 1 ? $request : $this->withoutToolChoice($request);
+            $response = $this->llm->chat($this->fitForSending($turnRequest, $config), $providerName);
             [$runCost, $runCostUnknown] = $this->accumulateCost($runCost, $runCostUnknown, $response->cost);
 
             if (!$response->hasToolCalls()) {
@@ -183,8 +184,9 @@ final class Agent
         do {
             $stepIteration++;
 
+            $turnRequest = $stepIteration === 1 ? $request : $this->withoutToolChoice($request);
             $response = null;
-            foreach ($this->llm->stream($this->fitForSending($request, $config), $providerName) as $chunk) {
+            foreach ($this->llm->stream($this->fitForSending($turnRequest, $config), $providerName) as $chunk) {
                 if ($chunk->finished) {
                     $response = $chunk->response;
                     break;
@@ -247,6 +249,38 @@ final class Agent
             // finished and what they returned, without this method itself knowing about any protocol.
             yield new StreamChunk(delta: '', index: 0, finished: false, response: $response, toolResults: $toolResults);
         } while (true);
+    }
+
+    /**
+     * A forced {@see \MacroLLM\Message\ToolChoice} must not force again on every subsequent turn, or the
+     * agent loop would never terminate (the model would be forced to call a tool forever). Applied from the
+     * second model turn of a run onward; `parallelToolCalls` is unaffected, since it does not cause a loop.
+     */
+    private function withoutToolChoice(InternalRequest $request): InternalRequest
+    {
+        $options = $request->options;
+        if ($options === null || $options->toolChoice === null) {
+            return $request;
+        }
+
+        return new InternalRequest(
+            messages: $request->messages,
+            tools: $request->tools,
+            configOverride: $request->configOverride,
+            stream: $request->stream,
+            responseFormat: $request->responseFormat,
+            options: new \MacroLLM\Message\GenerationOptions(
+                temperature: $options->temperature,
+                maxTokens: $options->maxTokens,
+                topP: $options->topP,
+                stop: $options->stop,
+                seed: $options->seed,
+                reasoningEffort: $options->reasoningEffort,
+                includeReasoning: $options->includeReasoning,
+                toolChoice: null,
+                parallelToolCalls: $options->parallelToolCalls,
+            ),
+        );
     }
 
     /** Applies {@see AgentConfig::$contextWindow} before a model turn; null → the request is sent as-is. */

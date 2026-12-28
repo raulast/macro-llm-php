@@ -23,6 +23,21 @@ use MacroLLM\Tool\ToolWire;
 
 class AnthropicProvider extends AbstractProvider
 {
+    /**
+     * Models that reject BOTH `any` and `tool` tool_choice with a 400, regardless of thinking settings
+     * (L2). Matched by model id prefix against the configured default model.
+     */
+    private const FORCED_TOOL_CHOICE_REJECTING_PREFIXES = [
+        'claude-fable-5-2',
+        'claude-fable-5-1',
+        'claude-mythos-5-2',
+        'claude-mythos-5-1',
+        'claude-opus-5-6',
+        'claude-opus-5-5',
+        'claude-sonnet-5-6',
+        'claude-sonnet-5-5',
+    ];
+
     public function name(): string
     {
         return 'anthropic';
@@ -109,9 +124,82 @@ class AnthropicProvider extends AbstractProvider
                 $payload['thinking'] = ['type' => 'adaptive'];
                 $payload['output_config'] = ['effort' => $options->reasoningEffort, ...($payload['output_config'] ?? [])];
             }
+
+            $this->applyToolChoice($payload, $options, $request->tools);
         }
 
         return $payload;
+    }
+
+    /**
+     * S1 tool_choice + parallel_tool_calls mapping (L2). `disable_parallel_tool_use` travels INSIDE
+     * `tool_choice`, defaulting it to `{type: auto}` when no explicit toolChoice was given. Forced choice
+     * (`any`/`tool`) 400s on the models in {@see FORCED_TOOL_CHOICE_REJECTING_PREFIXES}, so it is refused
+     * here before anything is sent.
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  \MacroLLM\Tool\ToolDefinition[]  $tools
+     */
+    private function applyToolChoice(array &$payload, \MacroLLM\Message\GenerationOptions $options, array $tools): void
+    {
+        $toolChoice = null;
+
+        if ($options->toolChoice !== null) {
+            $tc = $options->toolChoice;
+
+            if ($tc->type === 'tool') {
+                $this->assertToolExists($tc->toolName, $tools);
+            }
+
+            if (($tc->type === 'required' || $tc->type === 'tool') && $this->rejectsForcedToolChoice()) {
+                throw new \MacroLLM\Exception\InvalidGenerationOptionsException(sprintf(
+                    'Model "%s" rejects forced tool use (toolChoice required/tool) with a 400; use '
+                    . 'ToolChoice::auto() instead.',
+                    $this->config->defaultModel,
+                ));
+            }
+
+            $toolChoice = match ($tc->type) {
+                'auto' => ['type' => 'auto'],
+                'required' => ['type' => 'any'],
+                'none' => ['type' => 'none'],
+                'tool' => ['type' => 'tool', 'name' => $tc->toolName],
+            };
+        }
+
+        if ($options->parallelToolCalls === false) {
+            $toolChoice = ($toolChoice ?? ['type' => 'auto']) + ['disable_parallel_tool_use' => true];
+        }
+
+        if ($toolChoice !== null) {
+            $payload['tool_choice'] = $toolChoice;
+        }
+    }
+
+    /** @param  \MacroLLM\Tool\ToolDefinition[]  $tools */
+    private function assertToolExists(?string $name, array $tools): void
+    {
+        foreach ($tools as $tool) {
+            if ($tool->name === $name) {
+                return;
+            }
+        }
+
+        throw new \MacroLLM\Exception\InvalidGenerationOptionsException(sprintf(
+            'toolChoice names tool "%s", which is not among the request\'s tools.',
+            $name,
+        ));
+    }
+
+    private function rejectsForcedToolChoice(): bool
+    {
+        foreach (self::FORCED_TOOL_CHOICE_REJECTING_PREFIXES as $prefix) {
+            if (str_starts_with($this->config->defaultModel, $prefix)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
