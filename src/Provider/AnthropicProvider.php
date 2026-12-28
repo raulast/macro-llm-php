@@ -73,7 +73,11 @@ class AnthropicProvider extends AbstractProvider
                 continue;
             }
 
-            $messages[] = $this->mapMessage($message);
+            $mapped = $this->mapMessage($message);
+            if ($message->cacheBreakpoint) {
+                $mapped = $this->withCacheControl($mapped, $message->cacheBreakpointTtl);
+            }
+            $messages[] = $mapped;
         }
 
         $options = $request->options;
@@ -128,7 +132,108 @@ class AnthropicProvider extends AbstractProvider
             $this->applyToolChoice($payload, $options, $request->tools);
         }
 
+        $this->applyPromptCache($payload, $options ?? new \MacroLLM\Message\GenerationOptions(), $request->messages);
+
         return $payload;
+    }
+
+    /**
+     * S2 prompt caching (L2): either AUTOMATIC mode (a single top-level `cache_control` that moves
+     * forward over the request) or up to 4 EXPLICIT breakpoints on the system prompt, the last tool
+     * definition, and/or individual messages (marked via {@see InternalMessage::withCacheBreakpoint()}).
+     * Anthropic 400s on either violation, so both are refused here before sending: combining automatic
+     * with any explicit breakpoint, more than 4 explicit breakpoints, or a 1h breakpoint placed after a 5m one.
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  InternalMessage[]  $allMessages  the ORIGINAL request messages, in wire order (system included)
+     */
+    private function applyPromptCache(array &$payload, \MacroLLM\Message\GenerationOptions $options, array $allMessages): void
+    {
+        $explicitTtls = [];
+        if ($options->cacheSystemTtl !== null) {
+            $explicitTtls[] = $options->cacheSystemTtl;
+        }
+        if ($options->cacheToolsTtl !== null) {
+            $explicitTtls[] = $options->cacheToolsTtl;
+        }
+        foreach ($allMessages as $message) {
+            if ($message->cacheBreakpoint) {
+                $explicitTtls[] = $message->cacheBreakpointTtl;
+            }
+        }
+
+        if ($options->promptCache !== null) {
+            if ($explicitTtls !== []) {
+                throw new \MacroLLM\Exception\InvalidGenerationOptionsException(
+                    'promptCache (automatic) cannot be combined with explicit cache breakpoints (Anthropic rejects this with a 400).',
+                );
+            }
+            $ttl = $options->promptCache->ttl;
+            $payload['cache_control'] = $ttl === '5m' ? ['type' => 'ephemeral'] : ['type' => 'ephemeral', 'ttl' => $ttl];
+            return;
+        }
+
+        if ($explicitTtls === []) {
+            return;
+        }
+
+        if (count($explicitTtls) > 4) {
+            throw new \MacroLLM\Exception\InvalidGenerationOptionsException(sprintf(
+                'Anthropic allows at most 4 explicit cache breakpoints, got %d.',
+                count($explicitTtls),
+            ));
+        }
+
+        $seen5m = false;
+        foreach ($explicitTtls as $ttl) {
+            if ($ttl === '5m') {
+                $seen5m = true;
+            } elseif ($seen5m) {
+                throw new \MacroLLM\Exception\InvalidGenerationOptionsException(
+                    'Anthropic requires 1h cache breakpoints to come before 5m breakpoints in the request.',
+                );
+            }
+        }
+
+        if ($options->cacheSystemTtl !== null && isset($payload['system'])) {
+            $cc = $this->cacheControlFor($options->cacheSystemTtl);
+            $payload['system'] = [['type' => 'text', 'text' => $payload['system'], 'cache_control' => $cc]];
+        }
+
+        if ($options->cacheToolsTtl !== null && !empty($payload['tools'])) {
+            $lastIndex = array_key_last($payload['tools']);
+            $payload['tools'][$lastIndex]['cache_control'] = $this->cacheControlFor($options->cacheToolsTtl);
+        }
+    }
+
+    /** @return array{type: string, ttl?: string} */
+    private function cacheControlFor(string $ttl): array
+    {
+        return $ttl === '5m' ? ['type' => 'ephemeral'] : ['type' => 'ephemeral', 'ttl' => $ttl];
+    }
+
+    /**
+     * Adds `cache_control` to the LAST content block of an already-mapped message, normalizing a
+     * plain-string `content` into a one-block array first (Anthropic requires a block to attach it to).
+     *
+     * @param  array<string, mixed>  $mapped
+     * @return array<string, mixed>
+     */
+    private function withCacheControl(array $mapped, string $ttl): array
+    {
+        $cc = $this->cacheControlFor($ttl);
+
+        if (is_string($mapped['content'])) {
+            $mapped['content'] = [['type' => 'text', 'text' => $mapped['content'], 'cache_control' => $cc]];
+            return $mapped;
+        }
+
+        $content = $mapped['content'];
+        $lastIndex = array_key_last($content);
+        $content[$lastIndex]['cache_control'] = $cc;
+        $mapped['content'] = $content;
+
+        return $mapped;
     }
 
     /**
@@ -286,11 +391,7 @@ class AnthropicProvider extends AbstractProvider
 
         $usage = new Usage();
         if (isset($providerResponse['usage'])) {
-            $usage = new Usage(
-                promptTokens: $providerResponse['usage']['input_tokens'] ?? 0,
-                completionTokens: $providerResponse['usage']['output_tokens'] ?? 0,
-                totalTokens: ($providerResponse['usage']['input_tokens'] ?? 0) + ($providerResponse['usage']['output_tokens'] ?? 0),
-            );
+            $usage = self::usageFromAnthropic($providerResponse['usage']);
         }
 
         $knownKeys = ['id', 'type', 'role', 'content', 'model', 'stop_reason', 'stop_sequence', 'usage'];
@@ -393,13 +494,15 @@ class AnthropicProvider extends AbstractProvider
             return null;
         }
 
-        // message_start carries the input token count up front; output tokens are not known yet.
+        // message_start carries the input token count (plus cache reads/writes, already known at this point)
+        // up front; output tokens are not known yet.
         if (($data['type'] ?? '') === 'message_start') {
-            $inputTokens = $data['message']['usage']['input_tokens'] ?? null;
-            if ($inputTokens === null) {
+            $rawUsage = $data['message']['usage'] ?? null;
+            if (($rawUsage['input_tokens'] ?? null) === null) {
                 return null;
             }
-            return new StreamChunk(delta: '', index: $index, usage: new Usage(promptTokens: $inputTokens));
+            $usage = self::usageFromAnthropic(['output_tokens' => 0, ...$rawUsage]);
+            return new StreamChunk(delta: '', index: $index, usage: $usage);
         }
 
         // message_delta event (contains stop_reason and, finally, output_tokens)
@@ -541,6 +644,34 @@ class AnthropicProvider extends AbstractProvider
                 'input_schema' => ToolWire::schema($tool->parameters),
             ],
             $tools,
+        );
+    }
+
+    /**
+     * Anthropic's `input_tokens` counts only tokens AFTER the last cache breakpoint (L2), so
+     * {@see Usage::$promptTokens} is made the TOTAL here (input + cache read + cache creation),
+     * consistent with every other provider this package maps.
+     *
+     * @param  array<string, mixed>  $raw
+     */
+    private static function usageFromAnthropic(array $raw): Usage
+    {
+        $input = $raw['input_tokens'] ?? 0;
+        $output = $raw['output_tokens'] ?? 0;
+        $cacheRead = $raw['cache_read_input_tokens'] ?? 0;
+        $cacheWrite = $raw['cache_creation_input_tokens'] ?? 0;
+        $write5m = $raw['cache_creation']['ephemeral_5m_input_tokens'] ?? 0;
+        $write1h = $raw['cache_creation']['ephemeral_1h_input_tokens'] ?? 0;
+        $promptTotal = $input + $cacheRead + $cacheWrite;
+
+        return new Usage(
+            promptTokens: $promptTotal,
+            completionTokens: $output,
+            totalTokens: $promptTotal + $output,
+            cachedPromptTokens: $cacheRead,
+            cacheWritePromptTokens: $cacheWrite,
+            cacheWrite5mTokens: $write5m,
+            cacheWrite1hTokens: $write1h,
         );
     }
 

@@ -28,7 +28,18 @@ final class GenerationOptions
         public readonly ?bool $includeReasoning = null,
         public readonly ?ToolChoice $toolChoice = null,
         public readonly ?bool $parallelToolCalls = null,
+        /** Anthropic automatic caching (L2); mutually exclusive with explicit breakpoints below. */
+        public readonly ?PromptCache $promptCache = null,
+        /** Anthropic explicit breakpoint on the system prompt: '5m' or '1h', null = no breakpoint. */
+        public readonly ?string $cacheSystemTtl = null,
+        /** Anthropic explicit breakpoint on the last tool definition: '5m' or '1h'. */
+        public readonly ?string $cacheToolsTtl = null,
     ) {
+        foreach (['cacheSystemTtl' => $cacheSystemTtl, 'cacheToolsTtl' => $cacheToolsTtl] as $optionName => $ttl) {
+            if ($ttl !== null && $ttl !== '5m' && $ttl !== '1h') {
+                throw new InvalidGenerationOptionsException(sprintf('%s must be "5m" or "1h", got "%s".', $optionName, $ttl));
+            }
+        }
         if ($temperature !== null && ($temperature < 0.0 || $temperature > 2.0)) {
             throw new InvalidGenerationOptionsException(
                 sprintf('temperature must be between 0 and 2, got %s.', $temperature),

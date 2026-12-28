@@ -42,7 +42,9 @@ final class CostCalculatorTest extends TestCase
         $this->assertSame(0.005, $cost->inputCost);
         $this->assertSame(0.01, $cost->outputCost);
         $this->assertSame(0.015, $cost->total);
-        $this->assertTrue($cost->isUpperBound);
+        // No cached tokens reported here: OpenAI's cached-input discount (L2) cannot change this number, and
+        // with no discount to question this is an exact figure, not an upper bound (T2).
+        $this->assertFalse($cost->isUpperBound);
     }
 
     /**

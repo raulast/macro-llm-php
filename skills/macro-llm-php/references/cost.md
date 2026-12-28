@@ -51,11 +51,26 @@ The final `InternalResponse` yielded on the `finished` chunk has that `Usage` an
 non-streamed `chat()` call — including in `Agent::stream()`, so `Agent::lastRunCost()` is non-null
 for a streamed run exactly when it would be for `run()`.
 
-## The cached-input caveat
+## Cached-token pricing
 
-OpenAI publishes a lower rate for cached input tokens, but `Usage` has no cached-token field, so that
-discount is never applied here. Every OpenAI `Cost` therefore has `isEstimateUpperBound: true` — read
-it as "at most this much", not an exact figure.
+See `caching.md` for how `Usage` reports cached tokens per provider. Once known, they are billed as:
+
+- **OpenAI**: the model's own `cachedInputPer1M` rate (L2, fetched 2026-12-23) applies to
+  `cachedPromptTokens`; `-pro` models publish no cached rate, so their cached tokens bill at the
+  normal input rate (not a discount, the documented behavior for those models). `cacheWritePromptTokens`
+  has no published rate for OpenAI and also bills at the normal input rate. A response with cached
+  tokens is no longer an upper bound for OpenAI: both outcomes above are exact, known prices.
+- **Anthropic**: cache READS bill at `inputPer1M * cacheReadMultiplier` — 0.1x by default, 0.05x on
+  `claude-opus-5-6`/`5-5` and `claude-sonnet-5-6`/`5-5`, 0.025x on `claude-fable-5-2` (L2). Cache
+  WRITES bill at `inputPer1M * 1.25` for a 5m breakpoint or `inputPer1M * 2.0` for a 1h breakpoint
+  (uniform across every priced model); an unsplit write (no `ephemeral_5m`/`ephemeral_1h` figures)
+  defaults to the 5m multiplier, since 5m is Anthropic's own default TTL.
+- **Gemini**: a model's `cachedDiscount` (0.9, exact per L2) applies to `cachedPromptTokens` only
+  for `gemini-3.8-flash`, `gemini-3.6-flash`, and `gemini-3.1-pro-preview` — the 3 models L2 states
+  the discount for exactly. Every other Gemini model in the table has no `cachedDiscount` (L2's
+  wording for them, "up to 90%", is not an exact number): their cached tokens bill at the FULL input
+  rate, and `CostCalculator` marks the resulting `Cost` as `isUpperBound: true` whenever
+  `cachedPromptTokens > 0` on one of those models — the real price may be lower, never higher.
 
 ## Where the cost shows up
 

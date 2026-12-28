@@ -42,8 +42,14 @@ final class CostCalculator
             return null;
         }
 
-        // Cached-input discounts exist for OpenAI but `Usage` carries no cached-token count, so this
-        // cost is an upper bound for that provider family (L13).
-        return $price->costFor($usage, DefaultPrices::AS_OF, strtolower($provider) === 'openai');
+        // Cached-token discounts are now applied exactly for OpenAI (L2 cached-input rates) and Anthropic
+        // (read/write multipliers): neither needs the upper-bound flag any more. Gemini's "up to 90%" wording
+        // for most models (3, 2.5) is not an exact number, so a response with cached tokens on a model whose
+        // $cachedDiscount is not embedded (not one of the 3 models L2 states it exactly for) stays an upper
+        // bound: those cached tokens are billed at full price, which may overstate the real cost.
+        $providerLower = strtolower($provider);
+        $isUpperBound = $providerLower === 'gemini' && $price->cachedDiscount === null && $usage->cachedPromptTokens > 0;
+
+        return $price->costFor($usage, DefaultPrices::AS_OF, $isUpperBound, $providerLower);
     }
 }

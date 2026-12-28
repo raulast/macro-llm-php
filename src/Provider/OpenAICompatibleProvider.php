@@ -209,10 +209,13 @@ class OpenAICompatibleProvider extends AbstractProvider
 
         $usage = new Usage();
         if (isset($providerResponse['usage'])) {
+            $details = $providerResponse['usage']['prompt_tokens_details'] ?? [];
             $usage = new Usage(
                 promptTokens: $providerResponse['usage']['prompt_tokens'] ?? 0,
                 completionTokens: $providerResponse['usage']['completion_tokens'] ?? 0,
                 totalTokens: $providerResponse['usage']['total_tokens'] ?? 0,
+                cachedPromptTokens: $details['cached_tokens'] ?? 0,
+                cacheWritePromptTokens: $details['cache_write_tokens'] ?? 0,
             );
         }
 
@@ -263,10 +266,13 @@ class OpenAICompatibleProvider extends AbstractProvider
 
         $usage = null;
         if (isset($data['usage'])) {
+            $details = $data['usage']['prompt_tokens_details'] ?? [];
             $usage = new Usage(
                 promptTokens: $data['usage']['prompt_tokens'] ?? 0,
                 completionTokens: $data['usage']['completion_tokens'] ?? 0,
                 totalTokens: $data['usage']['total_tokens'] ?? 0,
+                cachedPromptTokens: $details['cached_tokens'] ?? 0,
+                cacheWritePromptTokens: $details['cache_write_tokens'] ?? 0,
             );
         }
 

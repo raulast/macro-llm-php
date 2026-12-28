@@ -25,7 +25,25 @@ final class InternalMessage
         public readonly ?string $toolCallId = null,
         public readonly ?string $name = null,
         public readonly ?array $providerState = null,
+        /** Anthropic explicit cache breakpoint (L2) on this message's last content block, see {@see withCacheBreakpoint()}. */
+        public readonly bool $cacheBreakpoint = false,
+        public readonly string $cacheBreakpointTtl = '5m',
     ) {}
+
+    /** Marks this message (system prompt included) as an Anthropic explicit cache breakpoint. */
+    public function withCacheBreakpoint(string $ttl = '5m'): self
+    {
+        return new self(
+            role: $this->role,
+            content: $this->content,
+            toolCalls: $this->toolCalls,
+            toolCallId: $this->toolCallId,
+            name: $this->name,
+            providerState: $this->providerState,
+            cacheBreakpoint: true,
+            cacheBreakpointTtl: $ttl,
+        );
+    }
 
     public static function system(string $content): self
     {

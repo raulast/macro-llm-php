@@ -127,7 +127,8 @@ other container: bind the client in your container and inject it — no Laravel 
 | `handoffs.md` | Model-driven transfers between agents: `Handoff`, how a transfer is executed, depth limit, guardrails/memory/cost semantics, and streaming. |
 | `invariants.md` | Non-negotiable package behavior and contracts you must not break when extending or debugging. |
 | `observability.md` | PSR-3 logging and the `ObserverInterface` events: the event table, correlation, the never-break guarantee, and PSR-3/callback examples. |
-| `cost.md` | Pricing a request: the embedded price table and its `AS_OF` date, tier rules, local-provider/unknown-model handling, the cached-input caveat, config overrides, and `Agent::lastRunCost()`. |
+| `cost.md` | Pricing a request: the embedded price table and its `AS_OF` date, tier rules, local-provider/unknown-model handling, cached-token pricing, config overrides, and `Agent::lastRunCost()`. |
+| `caching.md` | Prompt caching: cached-token `Usage` fields per provider, Anthropic automatic (`PromptCache`) and explicit breakpoints (`cacheSystemTtl`/`cacheToolsTtl`/`InternalMessage::withCacheBreakpoint()`), validation rules, and what is out of scope (OpenAI explicit breakpoints, Gemini `cachedContents`). |
 | `frontend-streaming.md` | Streaming to a browser: the Vercel AI SDK UI message stream protocol, `UiMessageStream`, the PSR-7 response and its lazy body, the plain-PHP `emit()` helper, and the error-text safety note. |
 | `reasoning.md` | Uniform reasoning control (`GenerationOptions::$reasoningEffort`/`$includeReasoning`) and visible reasoning text (`InternalResponse::$reasoning`, `StreamChunk::$reasoningDelta`, `UiMessageStream`'s reasoning parts) across providers; the deprecated Anthropic `budget_tokens` form and why it's never used. |
 

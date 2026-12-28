@@ -81,7 +81,9 @@ final class MacroLLMCostTest extends TestCase
         // gpt-4o: 2.50/10 per 1M -> 2000*2.5/1e6=0.005, 1000*10/1e6=0.01, total 0.015
         $this->assertNotNull($response->cost);
         $this->assertSame(0.015, $response->cost->total);
-        $this->assertTrue($response->cost->isUpperBound);
+        // No cached tokens reported: OpenAI's cached-input discount cannot apply, so with nothing in
+        // doubt this is exact, not an upper bound (T2).
+        $this->assertFalse($response->cost->isUpperBound);
     }
 
     public function test_config_pricing_override_wins_for_chat_cost(): void

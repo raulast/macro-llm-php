@@ -281,6 +281,10 @@ final class MacroLLM
         // is kept independently so a later partial event never erases an earlier one.
         $usagePromptTokens = 0;
         $usageCompletionTokens = 0;
+        $usageCachedPromptTokens = 0;
+        $usageCacheWritePromptTokens = 0;
+        $usageCacheWrite5mTokens = 0;
+        $usageCacheWrite1hTokens = 0;
         $sawUsage = false;
         $reasoning = '';
 
@@ -343,6 +347,18 @@ final class MacroLLM
                     if ($chunk->usage->completionTokens !== 0) {
                         $usageCompletionTokens = $chunk->usage->completionTokens;
                     }
+                    if ($chunk->usage->cachedPromptTokens !== 0) {
+                        $usageCachedPromptTokens = $chunk->usage->cachedPromptTokens;
+                    }
+                    if ($chunk->usage->cacheWritePromptTokens !== 0) {
+                        $usageCacheWritePromptTokens = $chunk->usage->cacheWritePromptTokens;
+                    }
+                    if ($chunk->usage->cacheWrite5mTokens !== 0) {
+                        $usageCacheWrite5mTokens = $chunk->usage->cacheWrite5mTokens;
+                    }
+                    if ($chunk->usage->cacheWrite1hTokens !== 0) {
+                        $usageCacheWrite1hTokens = $chunk->usage->cacheWrite1hTokens;
+                    }
                 }
                 if ($chunk !== null) {
                     // Once finish_reason has already arrived, a provider may still send one more line carrying
@@ -383,7 +399,15 @@ final class MacroLLM
                 finishReason: $toolCalls->hasToolCalls() ? FinishReason::ToolCalls : FinishReason::Stop,
                 toolCalls: $toolCalls->toolCalls(),
                 usage: $sawUsage
-                    ? new Usage($usagePromptTokens, $usageCompletionTokens, $usagePromptTokens + $usageCompletionTokens)
+                    ? new Usage(
+                        $usagePromptTokens,
+                        $usageCompletionTokens,
+                        $usagePromptTokens + $usageCompletionTokens,
+                        $usageCachedPromptTokens,
+                        $usageCacheWritePromptTokens,
+                        $usageCacheWrite5mTokens,
+                        $usageCacheWrite1hTokens,
+                    )
                     : new Usage(),
                 reasoning: $reasoning !== '' ? $reasoning : null,
                 providerState: $providerStateAcc->toProviderState(),

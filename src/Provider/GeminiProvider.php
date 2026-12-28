@@ -265,6 +265,7 @@ final class GeminiProvider extends AbstractProvider implements
                 promptTokens: $providerResponse['usageMetadata']['promptTokenCount'] ?? 0,
                 completionTokens: $providerResponse['usageMetadata']['candidatesTokenCount'] ?? 0,
                 totalTokens: $providerResponse['usageMetadata']['totalTokenCount'] ?? 0,
+                cachedPromptTokens: $providerResponse['usageMetadata']['cachedContentTokenCount'] ?? 0,
             );
         }
 
@@ -354,6 +355,7 @@ final class GeminiProvider extends AbstractProvider implements
                 promptTokens: $data['usageMetadata']['promptTokenCount'] ?? 0,
                 completionTokens: $data['usageMetadata']['candidatesTokenCount'] ?? 0,
                 totalTokens: $data['usageMetadata']['totalTokenCount'] ?? 0,
+                cachedPromptTokens: $data['usageMetadata']['cachedContentTokenCount'] ?? 0,
             );
         }
 
