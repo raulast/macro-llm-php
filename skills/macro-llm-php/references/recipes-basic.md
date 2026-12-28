@@ -157,8 +157,8 @@ Register tools on the registry, then hand the work to an agent. The agent runs t
 use MacroLLM\Tool\ToolDefinition;
 use MacroLLM\Agent\AgentConfig;
 
-// 1. Register a tool
-$llm->tools()->register(new ToolDefinition(
+// 1. Define (and optionally register) a tool
+$llm->tools()->register($weather = new ToolDefinition(
     name: 'get_weather',
     description: 'Returns current weather for a city.',
     parameters: [
@@ -171,8 +171,9 @@ $llm->tools()->register(new ToolDefinition(
     callable: fn(array $args): string => "Sunny, 22°C in {$args['city']}",
 ));
 
-// 2. Run an agent — tool calls handled automatically
-$agent    = $llm->agent(new AgentConfig(provider: 'openai', maxIterations: 5));
+// 2. Run an agent — tool calls handled automatically. The agent only offers the tools in its config (and
+//    those of its skills): registering a tool in $llm->tools() does not hand it to every agent.
+$agent    = $llm->agent(new AgentConfig(provider: 'openai', maxIterations: 5, tools: [$weather]));
 $response = $agent->run('What is the weather in Buenos Aires and in Tokyo?');
 echo $response->content;
 ```

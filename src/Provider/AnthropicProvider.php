@@ -89,6 +89,15 @@ class AnthropicProvider extends AbstractProvider implements BatchProviderInterfa
             if ($message->cacheBreakpoint) {
                 $mapped = $this->withCacheControl($mapped, $message->cacheBreakpointTtl);
             }
+
+            // Results of parallel tool calls must all be in the one user message right after the tool_use
+            // blocks; strict servers (DeepSeek's Anthropic endpoint) reject them split across user messages.
+            $previous = array_key_last($messages);
+            if ($message->role === Role::Tool && $previous !== null && self::isToolResultTurn($messages[$previous])) {
+                $messages[$previous]['content'] = [...$messages[$previous]['content'], ...$mapped['content']];
+                continue;
+            }
+
             $messages[] = $mapped;
         }
 
@@ -627,6 +636,21 @@ class AnthropicProvider extends AbstractProvider implements BatchProviderInterfa
             'claude-3-sonnet-20240229',
             'claude-3-haiku-20240307',
         ];
+    }
+
+    /** @param array<string, mixed> $wireMessage */
+    private static function isToolResultTurn(array $wireMessage): bool
+    {
+        if ($wireMessage['role'] !== 'user' || !is_array($wireMessage['content']) || $wireMessage['content'] === []) {
+            return false;
+        }
+        foreach ($wireMessage['content'] as $block) {
+            if (($block['type'] ?? null) !== 'tool_result') {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function mapMessage(InternalMessage $message): array

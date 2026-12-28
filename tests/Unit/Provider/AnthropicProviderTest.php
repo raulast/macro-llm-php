@@ -533,4 +533,36 @@ class AnthropicProviderTest extends TestCase
     {
         $this->assertSame('/messages', $this->makeProvider()->endpointPath());
     }
+
+    /**
+     * Parallel tool calls: every tool_result must be in the ONE user message right after the assistant's
+     * tool_use blocks. Sent as two user messages, DeepSeek's Anthropic endpoint answered (live, 2026-12-28)
+     * HTTP 400 "tool_use ids were found without tool_result blocks immediately after".
+     */
+    public function test_results_of_parallel_tool_calls_travel_in_one_user_message(): void
+    {
+        $provider = new \MacroLLM\Provider\AnthropicProvider(\MacroLLM\Config\Config::fromArray([
+            'providers' => ['anthropic' => ['api_key' => 'k', 'default_model' => 'claude-sonnet-5-6']],
+        ])->provider('anthropic'));
+        $messages = [
+            \MacroLLM\Message\InternalMessage::user('Weather in A and B?'),
+            \MacroLLM\Message\InternalMessage::assistant(null, [
+                new \MacroLLM\Tool\ToolCall('c1', 'get_weather', ['city' => 'A']),
+                new \MacroLLM\Tool\ToolCall('c2', 'get_weather', ['city' => 'B']),
+            ]),
+            \MacroLLM\Message\InternalMessage::tool(\MacroLLM\Tool\ToolResult::ok('c1', 'get_weather', 'sunny')),
+            \MacroLLM\Message\InternalMessage::tool(\MacroLLM\Tool\ToolResult::ok('c2', 'get_weather', 'rain')),
+            \MacroLLM\Message\InternalMessage::user('And tomorrow?'),
+        ];
+
+        $wire = $provider->toPayload(new \MacroLLM\Message\InternalRequest($messages))['messages'];
+
+        $this->assertCount(4, $wire);
+        $this->assertSame('user', $wire[2]['role']);
+        $this->assertSame(
+            [['tool_result', 'c1', 'sunny'], ['tool_result', 'c2', 'rain']],
+            array_map(fn (array $b) => [$b['type'], $b['tool_use_id'], $b['content']], $wire[2]['content']),
+        );
+        $this->assertSame(['role' => 'user', 'content' => 'And tomorrow?'], $wire[3]);
+    }
 }

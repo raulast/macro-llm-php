@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (in `0.x`, a minor release may change behaviour).
 
+## [0.4.1] - unreleased
+
+### Fixed
+
+- **Anthropic: results of parallel tool calls are sent in one user message.** They travelled as one user
+  message per result; strict Anthropic-compatible servers (DeepSeek's `/anthropic` endpoint) answered
+  HTTP 400 "tool_use ids were found without tool_result blocks immediately after", so an agent whose model
+  called two tools at once failed. Found in a live check against DeepSeek.
+- The 0.4.0 upgrade note named the cache fields `cachedTokens` / `cacheWriteTokens`; they are
+  `Usage::$cachedPromptTokens` and `Usage::$cacheWritePromptTokens`.
+- The agent recipe registered a tool without giving it to the agent: an agent only offers the tools in
+  `AgentConfig::$tools` and its skills, not every tool in `$llm->tools()`.
+
 ## [0.4.0] - 2026-12-28
 
 ### Upgrading from 0.3.x
@@ -12,7 +25,7 @@ Read these before updating: each one can change what your code sees.
 
 1. **Anthropic `Usage::$promptTokens` is now the total input**: uncached input plus cache reads plus
    cache writes. Before, it counted only the uncached part, so with prompt caching it was too low. The parts
-   are available separately as `cachedTokens` and `cacheWriteTokens`. Metrics or budgets built on
+   are available separately as `cachedPromptTokens` and `cacheWritePromptTokens`. Metrics or budgets built on
    `promptTokens` will show higher, correct numbers.
 2. **Unsupported options and media now fail before sending.** A provider that cannot honour an option or a
    content part throws `UnsupportedGenerationOptionException` or `UnsupportedMediaException` instead of
