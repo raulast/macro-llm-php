@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace MacroLLM\Provider;
 
+use MacroLLM\Context\TokenCount;
 use MacroLLM\Contract\AudioProviderInterface;
 use MacroLLM\Contract\DecisionProviderInterface;
 use MacroLLM\Contract\EmbeddingProviderInterface;
+use MacroLLM\Contract\TokenCountingProviderInterface;
 use MacroLLM\Contract\TranslationProviderInterface;
+use MacroLLM\Message\InternalRequest;
 use MacroLLM\Decision\Answer;
 use MacroLLM\Decision\DecisionRequest;
 use MacroLLM\Decision\DecisionResponse;
@@ -18,7 +21,7 @@ use MacroLLM\Message\TranscriptionRequest;
 use MacroLLM\Message\TranscriptionResponse;
 use MacroLLM\Message\TranslationRequest;
 
-final class OllamaProvider extends OpenAICompatibleProvider implements AudioProviderInterface, DecisionProviderInterface, EmbeddingProviderInterface, TranslationProviderInterface
+final class OllamaProvider extends OpenAICompatibleProvider implements AudioProviderInterface, DecisionProviderInterface, EmbeddingProviderInterface, TokenCountingProviderInterface, TranslationProviderInterface
 {
     use OpenAICapabilitiesTrait;
 
@@ -177,6 +180,30 @@ final class OllamaProvider extends OpenAICompatibleProvider implements AudioProv
             ->postMultipart('audio/translations', $multipart);
 
         return new TranscriptionResponse($data['text'] ?? '');
+    }
+
+    /**
+     * S6/L5 (L7 finding): Ollama's internal `/v1/tokenize` is not a public route (404 measured live). A
+     * chat completion with `max_tokens: 1` runs the model for exactly one output token and returns the
+     * real `usage.prompt_tokens` — exact, local, and free (just one generated token), unlike a dedicated
+     * counting endpoint.
+     */
+    public function countTokens(InternalRequest $request, array $providerFields = []): TokenCount
+    {
+        // The count IS a chat call, so it carries the same provider fields chat() sends: exact for the real request.
+        $payload = [...$this->toPayload($request), ...$providerFields];
+        $payload['max_tokens'] = 1;
+        $payload['stream'] = false;
+        unset($payload['stream_options']);
+
+        $data = $this->httpClient($this->config->timeout ?? 60)->post($this->endpointPath(), $payload);
+
+        return new TokenCount(
+            inputTokens: $data['usage']['prompt_tokens'] ?? 0,
+            source: 'provider',
+            provider: $this->name(),
+            model: $this->config->defaultModel,
+        );
     }
 
     /**

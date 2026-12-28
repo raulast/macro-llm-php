@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace MacroLLM\Provider;
 
+use MacroLLM\Context\TokenCount;
 use MacroLLM\Contract\EmbeddingProviderInterface;
 use MacroLLM\Contract\ImageProviderInterface;
+use MacroLLM\Contract\TokenCountingProviderInterface;
 use MacroLLM\Message\ContentPart;
 use MacroLLM\Message\ContentPartType;
 use MacroLLM\Message\FinishReason;
@@ -26,7 +28,8 @@ use MacroLLM\Tool\ToolWire;
 
 final class GeminiProvider extends AbstractProvider implements
     EmbeddingProviderInterface,
-    ImageProviderInterface
+    ImageProviderInterface,
+    TokenCountingProviderInterface
 {
     public function name(): string
     {
@@ -516,6 +519,31 @@ final class GeminiProvider extends AbstractProvider implements
         }
 
         return new \MacroLLM\Message\ImageResponse($images);
+    }
+
+    /**
+     * S6/L5: POST /v1beta/models/{model}:countTokens {"generateContentRequest": {<generateContent
+     * body> + "model": "models/<model>"}} — mutually exclusive with a bare `{contents}` body, so the
+     * whole request `toPayload()` builds for generateContent is reused, wrapped and model-prefixed.
+     */
+    public function countTokens(InternalRequest $request, array $providerFields = []): TokenCount
+    {
+        $model = $this->config->defaultModel;
+        $generateContentRequest = ['model' => "models/{$model}", ...$this->toPayload($request)];
+
+        $data = $this->fetchRaw("/models/{$model}:countTokens", ['generateContentRequest' => $generateContentRequest]);
+
+        $details = $data['promptTokensDetails'] ?? null;
+
+        return new TokenCount(
+            inputTokens: $data['totalTokens'] ?? 0,
+            // Provider fields (reasoning_effort, extra_body) have no verified equivalent on the count endpoint.
+            source: $providerFields === [] ? 'provider' : 'provider-estimate',
+            provider: $this->name(),
+            model: $model,
+            cachedTokens: $data['cachedContentTokenCount'] ?? 0,
+            details: $details !== null ? ['promptTokensDetails' => $details] : null,
+        );
     }
 
     private function fetchRaw(string $path, array $payload): array

@@ -7,8 +7,11 @@ namespace MacroLLM\Provider;
 use MacroLLM\Batch\BatchJob;
 use MacroLLM\Batch\BatchResult;
 use MacroLLM\Batch\BatchStatus;
+use MacroLLM\Context\TokenCount;
 use MacroLLM\Contract\BatchProviderInterface;
+use MacroLLM\Contract\TokenCountingProviderInterface;
 use MacroLLM\Exception\BatchValidationException;
+use MacroLLM\Exception\InvalidGenerationOptionsException;
 use MacroLLM\Message\ContentPart;
 use MacroLLM\Message\ContentPartType;
 use MacroLLM\Exception\StructuredOutputUnsupportedException;
@@ -27,7 +30,7 @@ use MacroLLM\Tool\ToolCall;
 use MacroLLM\Tool\ToolDefinition;
 use MacroLLM\Tool\ToolWire;
 
-class AnthropicProvider extends AbstractProvider implements BatchProviderInterface
+class AnthropicProvider extends AbstractProvider implements BatchProviderInterface, TokenCountingProviderInterface
 {
     private const BATCH_MAX_REQUESTS = 100_000;
     private const BATCH_MAX_BODY_BYTES = 256 * 1024 * 1024;
@@ -932,6 +935,46 @@ class AnthropicProvider extends AbstractProvider implements BatchProviderInterfa
             createdAt: isset($data['created_at']) ? new \DateTimeImmutable($data['created_at']) : null,
             expiresAt: isset($data['expires_at']) ? new \DateTimeImmutable($data['expires_at']) : null,
             raw: $data,
+        );
+    }
+
+    /**
+     * S6/L5: POST /v1/messages/count_tokens with the same fields `toPayload()` builds for a real request
+     * (model, system, messages, tools, thinking), since count_tokens is validated as if it were a real
+     * Messages call. Rejected up front, before sending (both become `invalid_request_error` on the wire,
+     * but this package never gives Anthropic the chance to say so): document parts sourced from a `url`
+     * (base64 only is accepted) and server tools (web search). The response is an ESTIMATE with the
+     * model's own tokenizer (L5: "might differ by a small amount"), never the billed count.
+     */
+    public function countTokens(InternalRequest $request, array $providerFields = []): TokenCount
+    {
+        foreach ($request->messages as $message) {
+            if (!$message->isMultimodal()) {
+                continue;
+            }
+            foreach ($message->content as $part) {
+                if ($part->type === ContentPartType::Document && $part->media->isUrl()) {
+                    throw new InvalidGenerationOptionsException(
+                        'Anthropic count_tokens rejects document sources other than base64 (url sources are an invalid_request_error).',
+                    );
+                }
+            }
+        }
+
+        if ($request->options?->webSearch !== null) {
+            throw new InvalidGenerationOptionsException('Anthropic count_tokens rejects server tools (web search).');
+        }
+
+        $payload = $this->toPayload($request);
+        $body = array_intersect_key($payload, array_flip(['model', 'system', 'messages', 'tools', 'thinking']));
+
+        $data = $this->httpClient($this->config->timeout ?? 60)->post('/messages/count_tokens', $body);
+
+        return new TokenCount(
+            inputTokens: $data['input_tokens'] ?? 0,
+            source: 'provider-estimate',
+            provider: $this->name(),
+            model: $this->config->defaultModel,
         );
     }
 

@@ -754,6 +754,49 @@ final class MacroLLM
     }
 
     /**
+     * Exact (or provider-estimated) token counting (S6/L5). Uses the provider's own counting wire route
+     * when it implements {@see \MacroLLM\Contract\TokenCountingProviderInterface}; otherwise falls back to
+     * the local byte-based estimate ({@see \MacroLLM\Context\EstimatingTokenCounter}) with
+     * `source: 'local-estimate'`. Never throws for a provider that simply has no counting endpoint.
+     */
+    /**
+     * The provider-level fields chat() adds to the body after toPayload() (reasoning_effort, extra_body), computed
+     * the same way so a token count is of the request really sent. Conflicts throw exactly as in chat().
+     *
+     * @return array<string, mixed>
+     */
+    private function providerFieldsFor(string $name, ProviderInterface $instance, InternalRequest $request): array
+    {
+        $base = $instance->toPayload($request);
+
+        return array_diff_key(
+            self::withProviderFields($name, $base, $this->config->mergedWith($request->configOverride)),
+            $base,
+        );
+    }
+
+    public function countTokens(InternalRequest $request, ?string $provider = null): \MacroLLM\Context\TokenCount
+    {
+        $name = $this->resolveProviderName($provider, $request);
+        $instance = $this->providers->get($name);
+        $model = $this->config->provider($name)?->defaultModel;
+
+        return $this->observeCapability(
+            'count_tokens',
+            $name,
+            $model,
+            fn (): \MacroLLM\Context\TokenCount => $instance instanceof \MacroLLM\Contract\TokenCountingProviderInterface
+                ? $instance->countTokens($request, $this->providerFieldsFor($name, $instance, $request))
+                : new \MacroLLM\Context\TokenCount(
+                    inputTokens: (new \MacroLLM\Context\EstimatingTokenCounter())->count($request->messages),
+                    source: 'local-estimate',
+                    provider: $name,
+                    model: $model,
+                ),
+        );
+    }
+
+    /**
      * Returns the list of available models for the given provider.
      * Falls back to global default provider when $provider is null.
      * Returns an empty array if no provider is available.
