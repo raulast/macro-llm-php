@@ -23,14 +23,6 @@ use MacroLLM\Tool\ToolWire;
 
 class AnthropicProvider extends AbstractProvider
 {
-    /**
-     * The tool name this provider forces when a schema is requested.
-     *
-     * **Reserved.** A caller tool with this name would collide with the forced one, so the request is refused
-     * rather than letting one silently shadow the other.
-     */
-    private const STRUCTURED_OUTPUT_TOOL = 'structured_output';
-
     public function name(): string
     {
         return 'anthropic';
@@ -115,7 +107,7 @@ class AnthropicProvider extends AbstractProvider
                 $payload['thinking'] = ['type' => 'disabled'];
             } elseif ($options->reasoningEffort !== null) {
                 $payload['thinking'] = ['type' => 'adaptive'];
-                $payload['output_config'] = ['effort' => $options->reasoningEffort];
+                $payload['output_config'] = ['effort' => $options->reasoningEffort, ...($payload['output_config'] ?? [])];
             }
         }
 
@@ -123,13 +115,21 @@ class AnthropicProvider extends AbstractProvider
     }
 
     /**
-     * Anthropic has no `response_format`, so a schema is enforced by forcing a single tool call: the schema becomes
-     * the tool's `input_schema` and `tool_choice` pins that tool. The answer arrives as the tool's input, which
-     * {@see toResponse()} unwraps back into content, so a caller sees the same shape as on every other provider.
+     * Anthropic has a native `output_config.format` for structured output (no beta header, "All models"), so no
+     * tool is forced and no `tool_choice` is set: the forced-tool approach this provider used before pinned
+     * `tool_choice: {type: tool}`, which current Claude models (Fable/Mythos 5.x, Opus 5.6/5.5, Sonnet 5.6/5.5)
+     * reject with a 400 regardless of thinking settings. The JSON answer arrives in the ordinary text content
+     * block, so {@see toResponse()} needs no special unwrapping and {@see parseStreamEvent()} streams it as
+     * ordinary `text_delta`.
      *
-     * The schema is NOT run through the dialect engine: Anthropic consumes it as a tool `input_schema`, which is
-     * plain JSON Schema, and this package has not verified Anthropic's subset. Passing it through makes no claim;
-     * filtering it against a guessed list would make a false one. Verifying that subset is a recorded follow-up.
+     * `output_config` may already carry `effort` (T7a's reasoning mapping, set earlier in {@see toPayload()}), so
+     * `format` is merged into it rather than clobbering the key.
+     *
+     * The schema is NOT run through the dialect engine: Anthropic consumes it as plain JSON Schema, and this
+     * package has not verified Anthropic's subset. Passing it through makes no claim; filtering it against a
+     * guessed list would make a false one. Verifying that subset is a recorded follow-up.
+     *
+     * JSON outputs cannot be combined with citations (400) — relevant once citations are supported (T3).
      *
      * @param  array<string, mixed>  $payload
      */
@@ -141,7 +141,7 @@ class AnthropicProvider extends AbstractProvider
             throw StructuredOutputUnsupportedException::noSuchMode(
                 'anthropic',
                 $format->type,
-                'tool-forcing needs a schema to enforce, and Anthropic documents no schema-less JSON mode',
+                'a schema is required, and Anthropic documents no schema-less JSON mode for output_config.format',
             );
         }
 
@@ -149,30 +149,16 @@ class AnthropicProvider extends AbstractProvider
             throw new \LogicException('A json_schema ResponseFormat must carry a schema.');
         }
 
-        foreach ($request->tools as $tool) {
-            if ($tool->name === self::STRUCTURED_OUTPUT_TOOL) {
-                throw StructuredOutputUnsupportedException::conflictsWith(
-                    'anthropic',
-                    sprintf('a caller tool named "%s"', self::STRUCTURED_OUTPUT_TOOL),
-                    'that name is reserved for the tool this provider forces to enforce a schema; rename the tool',
-                );
-            }
-        }
-
-        $payload['tools'][] = [
-            'name'         => self::STRUCTURED_OUTPUT_TOOL,
-            'description'  => 'Return the answer in the required structure.',
-            'input_schema' => $format->schema,
+        $payload['output_config'] = [
+            ...($payload['output_config'] ?? []),
+            'format' => ['type' => 'json_schema', 'schema' => $format->schema],
         ];
-
-        $payload['tool_choice'] = ['type' => 'tool', 'name' => self::STRUCTURED_OUTPUT_TOOL];
     }
 
     public function toResponse(array $providerResponse): InternalResponse
     {
         $content = null;
         $toolCalls = [];
-        $structuredOutput = false;
         $reasoning = null;
         $reasoningBlocks = [];
 
@@ -200,15 +186,6 @@ class AnthropicProvider extends AbstractProvider
             }
 
             if ($block['type'] === 'tool_use') {
-                // The forced tool carries the ANSWER, not a request to call something. Handing it back as a
-                // ToolCall would send the Agent loop hunting for a tool the caller never registered.
-                if ($block['name'] === self::STRUCTURED_OUTPUT_TOOL) {
-                    $content = json_encode($block['input'] ?? [], JSON_THROW_ON_ERROR);
-                    $structuredOutput = true;
-
-                    continue;
-                }
-
                 $toolCalls[] = new ToolCall(
                     id: $block['id'],
                     name: $block['name'],
@@ -218,11 +195,6 @@ class AnthropicProvider extends AbstractProvider
         }
 
         $finishReason = $this->mapStopReason($providerResponse['stop_reason'] ?? 'end_turn');
-
-        if ($structuredOutput) {
-            // Nothing was called from the caller's point of view, so `tool_use` would be a lie.
-            $finishReason = FinishReason::Stop;
-        }
 
         $usage = new Usage();
         if (isset($providerResponse['usage'])) {

@@ -139,17 +139,28 @@ can correct itself on the next turn. The loop keeps running; the tool simply doe
 | OpenAI-compatible (10 providers) | `response_format.json_schema` with `name`, `schema`, `strict` | normalized for `SchemaDialect::OpenAi`; when `strict: true`, completed for strict mode |
 | Gemini | `generationConfig.responseMimeType` + `responseJsonSchema` | normalized for `SchemaDialect::Gemini` |
 | Cohere | `response_format.json_schema` beside `type: json_object` | normalized for `SchemaDialect::Cohere` |
-| Anthropic | a forced tool: `structured_output` + `tool_choice` | passed through — Anthropic takes plain JSON Schema as a tool `input_schema`, and this package makes no claim about its subset |
+| Anthropic | `output_config.format` (`{type: "json_schema", schema: ...}`) | passed through — Anthropic takes plain JSON Schema natively, and this package makes no claim about its subset |
 
 `ResponseFormat::json()` (the schema-less JSON mode) emits the family's JSON mode without a schema, on every
 family except Anthropic, which has no such mode and says so.
 
 **They disagree about how to express the same request, and the package absorbs that rather than passing it on.**
-Anthropic has no `response_format` at all, so a schema is enforced by forcing a single tool call: the schema
-becomes the tool's `input_schema`, `tool_choice` pins it, and the answer arrives as that tool's input — which the
-provider unwraps back into `content`, with `finishReason` reported as `Stop` because nothing was actually called.
-**`structured_output` is therefore a reserved tool name**: a caller tool using it is refused rather than silently
-shadowed.
+Anthropic has no `response_format` field, but it does have a native `output_config.format` for structured output
+(no beta header, documented for all models on the Messages API): the schema travels as
+`output_config.format = {type: "json_schema", schema: ...}`, and the JSON answer arrives in the ordinary text
+content block — no tool, no `tool_choice`, nothing to unwrap. `finishReason` is whatever the provider reports,
+because nothing was forced into looking like a tool call.
+
+An earlier version of this provider enforced a schema by forcing a single tool call (`structured_output` +
+`tool_choice: {type: "tool"}`). That approach is **gone**: official Anthropic docs state that forced tool use
+(`tool_choice` of `any` or `tool`) returns a 400 on current Claude models (Fable 5.2/5.1, Mythos 5.2/5.1,
+Opus 5.6/5.5, Sonnet 5.6/5.5) regardless of thinking settings, so the old path broke structured output on every
+current model. `structured_output` is no longer a reserved tool name — a caller is free to register a tool with
+that name.
+
+`output_config` may also carry `effort` (the reasoning-effort mapping): the two are merged into the same object
+rather than one clobbering the other. JSON outputs cannot be combined with citations (400 per the docs) or with
+prefilling — relevant once citations are supported.
 
 **A provider that cannot honour the request raises instead of pretending.** `StructuredOutputUnsupportedException`
 means the provider has no way to enforce this at all; `SchemaException` means the schema is wrong for the dialect.

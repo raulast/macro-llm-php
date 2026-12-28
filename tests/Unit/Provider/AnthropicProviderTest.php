@@ -38,9 +38,9 @@ class AnthropicProviderTest extends TestCase
 
     // ── toResponse: basic text ─────────────────────────────────────────────
 
-    // ── Structured output: a forced tool, since Anthropic has no response_format ──
+    // ── Structured output: native output_config.format (T0 — the forced-tool approach 400s on current Claude) ──
 
-    public function testToPayloadForcesASingleStructuredOutputTool(): void
+    public function testToPayloadEmitsNativeOutputConfigFormat(): void
     {
         $provider = $this->makeProvider();
         $format = ResponseFormat::jsonSchema('person', [
@@ -54,14 +54,14 @@ class AnthropicProviderTest extends TestCase
             responseFormat: $format,
         ));
 
-        $this->assertSame(['type' => 'tool', 'name' => 'structured_output'], $payload['tool_choice']);
-        $this->assertCount(1, $payload['tools']);
-        $this->assertSame('structured_output', $payload['tools'][0]['name']);
-        $this->assertSame('string', $payload['tools'][0]['input_schema']['properties']['name']['type']);
-        $this->assertSame(['name'], $payload['tools'][0]['input_schema']['required']);
+        $this->assertArrayNotHasKey('tool_choice', $payload);
+        $this->assertArrayNotHasKey('tools', $payload);
+        $this->assertSame('json_schema', $payload['output_config']['format']['type']);
+        $this->assertSame('string', $payload['output_config']['format']['schema']['properties']['name']['type']);
+        $this->assertSame(['name'], $payload['output_config']['format']['schema']['required']);
     }
 
-    public function testToPayloadKeepsTheCallersToolsAlongsideTheForcedOne(): void
+    public function testToPayloadLeavesCallersToolsUntouchedAndForcesNoChoice(): void
     {
         $provider = $this->makeProvider();
         $format = ResponseFormat::jsonSchema('person', [
@@ -76,14 +76,34 @@ class AnthropicProviderTest extends TestCase
             responseFormat: $format,
         ));
 
-        $this->assertCount(2, $payload['tools']);
+        $this->assertCount(1, $payload['tools']);
         $this->assertSame('lookup', $payload['tools'][0]['name']);
-        $this->assertSame('structured_output', $payload['tools'][1]['name']);
+        $this->assertArrayNotHasKey('tool_choice', $payload);
+        $this->assertSame('json_schema', $payload['output_config']['format']['type']);
+    }
+
+    public function testToPayloadMergesStructuredOutputFormatWithReasoningEffort(): void
+    {
+        $provider = $this->makeProvider();
+        $format = ResponseFormat::jsonSchema('person', [
+            'type' => 'object',
+            'properties' => ['name' => ['type' => 'string']],
+            'required' => ['name'],
+        ]);
+
+        $payload = $provider->toPayload(new InternalRequest(
+            messages: [InternalMessage::user('Extract')],
+            responseFormat: $format,
+            options: new \MacroLLM\Message\GenerationOptions(reasoningEffort: 'high'),
+        ));
+
+        $this->assertSame('high', $payload['output_config']['effort']);
+        $this->assertSame('json_schema', $payload['output_config']['format']['type']);
     }
 
     /**
-     * Anthropic has no schema-less JSON mode, and tool-forcing needs a schema to enforce, so `json()` cannot be
-     * honoured. Refusing beats sending a request whose constraint does not exist.
+     * Anthropic documents no schema-less JSON mode for `output_config.format`, so `json()` cannot be honoured.
+     * Refusing beats sending a request whose constraint does not exist.
      */
     public function testToPayloadRefusesSchemaLessJsonMode(): void
     {
@@ -101,42 +121,43 @@ class AnthropicProviderTest extends TestCase
         }
     }
 
-    public function testToPayloadRefusesACallerToolNamedLikeTheReservedOne(): void
+    /**
+     * Structured output is now native `output_config.format`, carrying no forced tool, so a caller tool named
+     * `structured_output` no longer collides with anything and must be sent untouched.
+     */
+    public function testToPayloadNoLongerReservesTheOldToolName(): void
     {
         $provider = $this->makeProvider();
 
-        try {
-            $provider->toPayload(new InternalRequest(
-                messages: [InternalMessage::user('Extract')],
-                tools: [new ToolDefinition('structured_output', 'Collides', ['type' => 'object'], fn () => null)],
-                responseFormat: ResponseFormat::jsonSchema('person', [
-                    'type' => 'object',
-                    'properties' => ['name' => ['type' => 'string']],
-                    'required' => ['name'],
-                ]),
-            ));
-            $this->fail('Expected a StructuredOutputUnsupportedException.');
-        } catch (StructuredOutputUnsupportedException $e) {
-            $this->assertStringContainsString('structured_output', $e->getMessage());
-        }
+        $payload = $provider->toPayload(new InternalRequest(
+            messages: [InternalMessage::user('Extract')],
+            tools: [new ToolDefinition('structured_output', 'A caller tool, not reserved anymore', ['type' => 'object'], fn () => null)],
+            responseFormat: ResponseFormat::jsonSchema('person', [
+                'type' => 'object',
+                'properties' => ['name' => ['type' => 'string']],
+                'required' => ['name'],
+            ]),
+        ));
+
+        $this->assertCount(1, $payload['tools']);
+        $this->assertSame('structured_output', $payload['tools'][0]['name']);
+        $this->assertArrayNotHasKey('tool_choice', $payload);
     }
 
     /**
-     * The forced tool carries the ANSWER. Returning it as a ToolCall would send the Agent loop hunting for a tool
-     * the caller never registered, so it becomes the content instead — and the finish reason becomes Stop, because
-     * from the caller's point of view nothing was called.
+     * Native structured output answers arrive in the ordinary text content block, not as a tool_use — so
+     * `toResponse()` needs no special unwrapping and the finish reason is whatever the provider reports.
      */
-    public function testForcedStructuredToolUseBecomesTheResponseContent(): void
+    public function testNativeStructuredOutputArrivesAsOrdinaryTextContent(): void
     {
         $provider = $this->makeProvider();
 
         $response = $provider->toResponse([
             'id' => 'msg_1',
             'content' => [
-                ['type' => 'text', 'text' => 'Here it is: '],
-                ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'structured_output', 'input' => ['name' => 'Ada']],
+                ['type' => 'text', 'text' => '{"name":"Ada"}'],
             ],
-            'stop_reason' => 'tool_use',
+            'stop_reason' => 'end_turn',
             'usage' => ['input_tokens' => 5, 'output_tokens' => 7],
         ]);
 
@@ -295,6 +316,21 @@ class AnthropicProviderTest extends TestCase
 
         // ping type is not handled — returns null
         $this->assertNull($provider->parseStreamEvent($raw, 0));
+    }
+
+    /**
+     * With native `output_config.format`, a structured-output response streams its JSON as ordinary
+     * `text_delta` content — not as `input_json_delta` on a synthetic tool, which was the old wire shape.
+     */
+    public function testParseStreamEventStructuredOutputArrivesAsTextDelta(): void
+    {
+        $provider = $this->makeProvider();
+        $raw = 'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"{\"name\":\"Ada\"}"}}';
+
+        $chunk = $provider->parseStreamEvent($raw, 0);
+
+        $this->assertSame('{"name":"Ada"}', $chunk->delta);
+        $this->assertSame([], $chunk->toolCallDeltas);
     }
 
     // ── toPayload: tool definitions ────────────────────────────────────────
