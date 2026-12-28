@@ -20,4 +20,14 @@ final class UnsupportedMediaException extends MacroLLMException
     {
         return new self(sprintf('Provider "%s" does not support image input.', $providerName));
     }
+
+    public static function forDocument(string $providerName): self
+    {
+        return new self(sprintf('Provider "%s" does not support document input.', $providerName));
+    }
+
+    public static function forMimeType(string $providerName, string $mimeType): self
+    {
+        return new self(sprintf('Provider "%s" does not support document input of type "%s".', $providerName, $mimeType));
+    }
 }

@@ -30,6 +30,8 @@ final class InternalResponse
         public readonly ?Cost $cost = null,
         public readonly ?string $reasoning = null,
         public readonly ?array $providerState = null,
+        /** @var Citation[] */
+        public readonly array $citations = [],
     ) {}
 
     /** The same response, attributed to the provider that produced it. */
@@ -45,6 +47,7 @@ final class InternalResponse
             cost: $this->cost,
             reasoning: $this->reasoning,
             providerState: $this->providerState,
+            citations: $this->citations,
         );
     }
 
@@ -61,6 +64,7 @@ final class InternalResponse
             cost: $cost,
             reasoning: $this->reasoning,
             providerState: $this->providerState,
+            citations: $this->citations,
         );
     }
 

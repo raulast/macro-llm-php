@@ -11,4 +11,5 @@ enum ContentPartType: string
     case ImageBase64 = 'image_base64';
     case ImageMedia  = 'image_media';
     case Audio       = 'audio';
+    case Document    = 'document';
 }

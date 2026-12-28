@@ -392,6 +392,35 @@ final class MacroLLM
 
         if ($finished) {
             $fullContent = implode('', array_map(fn($c) => $c->delta, $chunks));
+
+            // T3: reassemble citations from text-block-start markers and citations_delta fragments carried by
+            // $chunks, in arrival order. A block's [start,end) in $fullContent is the running length before its
+            // first chunk and after its last chunk; a citation attached to a block not seen at all (defensive)
+            // falls back to [0, $fullContent length).
+            $blockStartOffsets = [];
+            $blockEndOffsets = [];
+            $citationFragments = [];
+            $runningLen = 0;
+            foreach ($chunks as $c) {
+                if ($c->textBlockIndex !== null && !isset($blockStartOffsets[$c->textBlockIndex])) {
+                    $blockStartOffsets[$c->textBlockIndex] = $runningLen;
+                }
+                $runningLen += strlen($c->delta);
+                if ($c->textBlockIndex !== null) {
+                    $blockEndOffsets[$c->textBlockIndex] = $runningLen;
+                }
+                if ($c->citationFragment !== null) {
+                    $citationFragments[] = $c->citationFragment;
+                }
+            }
+            $citations = array_map(
+                fn(array $f) => \MacroLLM\Message\Citation::fromAnthropic(
+                    $f['citation'],
+                    $blockStartOffsets[$f['blockIndex']] ?? 0,
+                    $blockEndOffsets[$f['blockIndex']] ?? $runningLen,
+                ),
+                $citationFragments,
+            );
             // Parenthesised on purpose: `new X(...)->m()` without them is PHP 8.4+ syntax, and composer.json promises
             // ^8.1. Without the parentheses this file does not even parse on 8.1-8.3.
             $finalResponse = (new InternalResponse(
@@ -411,6 +440,7 @@ final class MacroLLM
                     : new Usage(),
                 reasoning: $reasoning !== '' ? $reasoning : null,
                 providerState: $providerStateAcc->toProviderState(),
+                citations: $citations,
             ))->withProviderName($answeredBy);
             $cost = $this->costCalculator->forResponse($answeredBy, $streamModel, $finalResponse->usage);
             $finalResponse = $finalResponse->withCost($cost);

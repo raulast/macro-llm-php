@@ -35,6 +35,7 @@ final class MediaFile
         'flac' => 'audio/flac',
         'm4a'  => 'audio/mp4',
         'webm' => 'audio/webm',
+        'pdf'  => 'application/pdf',
     ];
 
     private const MIME_TO_EXT = [
@@ -48,6 +49,7 @@ final class MediaFile
         'audio/flac' => 'flac',
         'audio/mp4'  => 'm4a',
         'audio/webm' => 'webm',
+        'application/pdf' => 'pdf',
     ];
 
     private const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
@@ -549,6 +551,10 @@ final class MediaFile
 
         if (substr($data, 0, 4) === 'GIF8') {
             return 'image/gif';
+        }
+
+        if (substr($data, 0, 5) === '%PDF-') {
+            return 'application/pdf';
         }
 
         return null;

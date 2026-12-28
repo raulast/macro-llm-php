@@ -25,8 +25,9 @@ to a file under that tree (for example `MacroLLM\Message\InternalRequest` maps t
 | `Role` (enum) | `MacroLLM\Message` | system\|user\|assistant\|tool |
 | `FinishReason` (enum) | `MacroLLM\Message` | Stop\|ToolCalls\|Length\|ContentFilter\|Error |
 | `ContentPart` | `MacroLLM\Message` | Single part within a multimodal message |
-| `ContentPartType` (enum) | `MacroLLM\Message` | Text\|ImageUrl\|ImageBase64\|ImageMedia\|Audio |
-| `MediaFile` | `MacroLLM\Message` | File (image or audio) passed by path, base64, or URL; converted to whatever each provider accepts |
+| `ContentPartType` (enum) | `MacroLLM\Message` | Text\|ImageUrl\|ImageBase64\|ImageMedia\|Audio\|Document |
+| `MediaFile` | `MacroLLM\Message` | File (image, audio, or PDF document) passed by path, base64, or URL; converted to whatever each provider accepts |
+| `Citation` | `MacroLLM\Message` | A citation attached to a span of `InternalResponse::$content` (Anthropic document citations, T3) |
 | `ResponseFormat` | `MacroLLM\Message` | Structured output — JSON or JSON Schema enforcement |
 | `GenerationOptions` | `MacroLLM\Message` | Generation parameters: `temperature`, `maxTokens`, `topP`, `stop`, `seed`, `toolChoice`, `parallelToolCalls` |
 | `ToolChoice` | `MacroLLM\Message` | Uniform tool-call forcing: `auto()`, `required()`, `none()`, `tool(name)` |
@@ -123,7 +124,7 @@ in those namespaces imports Laravel, Slim, or any other integration package, whi
 the domain layer portable and testable in isolation. Framework glue lives only in
 `MacroLLM\Integration`.
 
-## Passing files (images and audio)
+## Passing files (images, audio, and documents)
 
 `MediaFile` (`MacroLLM\Message`) accepts a file three ways — the package converts it to
 whatever each provider needs on the wire:
@@ -198,9 +199,27 @@ filesystem for a string argument and falls through to the base64 branch, ending 
 or not — it never reveals which. `MediaFile::fromPath()` stays unrestricted: calling it directly
 is explicit intent and does not need `allowedPathRoots`.
 
-Used in chat via `ContentPart::image(MediaFile|string $file, ?MediaPolicy $policy = null)` and
-`ContentPart::audio(MediaFile|string $file, ?MediaPolicy $policy = null)` (a string argument is
-passed through `MediaFile::from($file, policy: $policy)`).
+Used in chat via `ContentPart::image(MediaFile|string $file, ?MediaPolicy $policy = null)`,
+`ContentPart::audio(MediaFile|string $file, ?MediaPolicy $policy = null)`, and
+`ContentPart::document(MediaFile|string $file, ?string $title = null, ?string $context = null, bool $citations = false, ?MediaPolicy $policy = null)`
+(a string argument is passed through `MediaFile::from($file, policy: $policy)`).
+
+### Documents (PDF)
+
+`ContentPart::document()` carries a PDF (sniffed from the `%PDF-` magic bytes or a `.pdf`
+extension). `$title`/`$context` are kept on the part for future use only — no provider has a
+verified wire field for them yet (odd/tasks/model-capabilities.md L3) — and `$citations` requests
+citation tracking where supported. Provider support:
+
+| Provider | Document support | Citations |
+|---|---|---|
+| Anthropic | `{"type":"document","source":{...}}`, `application/pdf` only; other MIME types throw `UnsupportedMediaException` before sending | `citations: {"enabled": true}` on the document block; **incompatible with structured output** (`ResponseFormat`) — throws `StructuredOutputUnsupportedException` before sending rather than letting Anthropic's 400 happen |
+| OpenAI, Azure OpenAI | `{"type":"file","file":{"filename":...,"file_data":"data:application/pdf;base64,..."}}`; a URL `MediaFile` is fetched locally first (`file_url` is not supported on Chat Completions) | not documented on Chat Completions; `$citations` throws `UnsupportedMediaException` |
+| Ollama and every other OpenAI-compatible provider (Groq, DeepSeek, Mistral, xAI, OpenRouter, LlamaCpp, OpenCodeZenGo) | none — throws `UnsupportedMediaException` before sending (Ollama measured a 400) | n/a |
+| Gemini | sent through the same generic `inlineData` Blob used for images/audio (inferred from the API reference, not a dedicated document part) | not documented — `$citations` throws `UnsupportedMediaException` |
+| Cohere | none — throws `UnsupportedMediaException` before sending | n/a |
+
+See `citations.md` for how a citation comes back on the response.
 
 `TranscriptionRequest::from(MediaFile|string $file, ?string $language = null, ?string $model = null, ?MediaPolicy $policy = null)`
 and `TranslationRequest::from(MediaFile|string $file, ?string $toLanguage = null, ?string $language = null, ?string $model = null, ?MediaPolicy $policy = null)`

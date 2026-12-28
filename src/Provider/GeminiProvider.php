@@ -546,6 +546,12 @@ final class GeminiProvider extends AbstractProvider implements
                     ContentPartType::ImageMedia, ContentPartType::Audio => [
                         'inlineData' => ['mimeType' => $part->media->mimeType(), 'data' => $part->media->base64()],
                     ],
+                    // Document (PDF) part (L3): no `Part.document` type exists on generateContent, so it is sent
+                    // through the same generic inlineData Blob as images/audio — inferred from the API reference,
+                    // not quoted verbatim for documents. No citations shape is documented for Gemini.
+                    ContentPartType::Document => $part->citations
+                        ? throw \MacroLLM\Exception\UnsupportedMediaException::forDocument($this->name())
+                        : ['inlineData' => ['mimeType' => $part->media->mimeType(), 'data' => $part->media->base64()]],
                 };
             }, $message->content);
 

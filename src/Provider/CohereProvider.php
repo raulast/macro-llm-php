@@ -176,6 +176,9 @@ final class CohereProvider extends AbstractProvider implements
             if ($part->type === ContentPartType::ImageMedia) {
                 throw UnsupportedMediaException::forImage($this->name());
             }
+            if ($part->type === ContentPartType::Document) {
+                throw UnsupportedMediaException::forDocument($this->name());
+            }
         }
     }
 

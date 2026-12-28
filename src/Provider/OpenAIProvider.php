@@ -25,6 +25,11 @@ final class OpenAIProvider extends OpenAICompatibleProvider implements
         return 'https://api.openai.com/v1';
     }
 
+    protected function supportsFileParts(): bool
+    {
+        return true;
+    }
+
     public function getModels(): array
     {
         return [

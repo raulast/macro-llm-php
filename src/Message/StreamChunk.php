@@ -41,5 +41,19 @@ final class StreamChunk
          * @var array<string, mixed>|null
          */
         public readonly ?array $providerStateFragment = null,
+        /**
+         * Anthropic text content-block index this chunk's `delta` belongs to (T3), so the caller can track
+         * each block's [start,end) offset in the concatenated response content for citation assembly. Null for
+         * every provider/event that does not carry a block index (tool-call deltas, usage-only events, etc.).
+         */
+        public readonly ?int $textBlockIndex = null,
+        /**
+         * One Anthropic `citations_delta` fragment: `['blockIndex' => int, 'citation' => array]`. Appended by
+         * the caller to the text block named by `blockIndex`, and converted to a {@see Citation} once that
+         * block's final [start,end) offset is known.
+         *
+         * @var array{blockIndex: int, citation: array<string, mixed>}|null
+         */
+        public readonly ?array $citationFragment = null,
     ) {}
 }

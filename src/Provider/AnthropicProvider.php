@@ -13,6 +13,7 @@ use MacroLLM\Message\FinishReason;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\InternalResponse;
+use MacroLLM\Message\Citation;
 use MacroLLM\Message\Role;
 use MacroLLM\Message\StreamChunk;
 use MacroLLM\Message\ToolCallDelta;
@@ -109,6 +110,13 @@ class AnthropicProvider extends AbstractProvider
         }
 
         if ($request->responseFormat !== null) {
+            if ($this->requestHasCitations($request->messages)) {
+                throw StructuredOutputUnsupportedException::conflictsWith(
+                    'anthropic',
+                    'citations',
+                    'document citations and output_config.format cannot be combined (400)',
+                );
+            }
             $this->applyStructuredOutput($payload, $request);
         }
 
@@ -135,6 +143,23 @@ class AnthropicProvider extends AbstractProvider
         $this->applyPromptCache($payload, $options ?? new \MacroLLM\Message\GenerationOptions(), $request->messages);
 
         return $payload;
+    }
+
+    /** @param InternalMessage[] $messages */
+    private function requestHasCitations(array $messages): bool
+    {
+        foreach ($messages as $message) {
+            if (!$message->isMultimodal()) {
+                continue;
+            }
+            foreach ($message->content as $part) {
+                if ($part->type === ContentPartType::Document && $part->citations) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -354,10 +379,16 @@ class AnthropicProvider extends AbstractProvider
         $toolCalls = [];
         $reasoning = null;
         $reasoningBlocks = [];
+        $citations = [];
 
         foreach ($providerResponse['content'] ?? [] as $block) {
             if ($block['type'] === 'text') {
+                $start = strlen($content ?? '');
                 $content = ($content ?? '') . $block['text'];
+                $end = strlen($content);
+                foreach ($block['citations'] ?? [] as $rawCitation) {
+                    $citations[] = Citation::fromAnthropic($rawCitation, $start, $end);
+                }
             }
 
             // An empty `thinking` string (summary/omitted per display settings) is not exposed as reasoning text,
@@ -405,6 +436,7 @@ class AnthropicProvider extends AbstractProvider
             extra: $extra,
             reasoning: $reasoning,
             providerState: $reasoningBlocks !== [] ? ['anthropic' => $reasoningBlocks] : null,
+            citations: $citations,
         );
     }
 
@@ -453,6 +485,12 @@ class AnthropicProvider extends AbstractProvider
                 );
             }
 
+            // text block start (T3): marks where this block begins in the concatenated response content,
+            // so a later citations_delta on the same index can be located once the block finishes streaming.
+            if (($block['type'] ?? '') === 'text') {
+                return new StreamChunk(delta: '', index: $index, textBlockIndex: $blockIndex);
+            }
+
             return null;
         }
 
@@ -485,8 +523,14 @@ class AnthropicProvider extends AbstractProvider
                 );
             }
 
+            if (($data['delta']['type'] ?? '') === 'citations_delta') {
+                $blockIndex = $data['index'] ?? 0;
+                $citation = $data['delta']['citation'] ?? [];
+                return new StreamChunk(delta: '', index: $index, citationFragment: ['blockIndex' => $blockIndex, 'citation' => $citation]);
+            }
+
             $text = $data['delta']['text'] ?? '';
-            return new StreamChunk(delta: $text, index: $index);
+            return new StreamChunk(delta: $text, index: $index, textBlockIndex: $data['index'] ?? 0);
         }
 
         // content_block_stop: nothing new to report, the tool_use block is already fully accumulated.
@@ -622,6 +666,7 @@ class AnthropicProvider extends AbstractProvider
                         ? ['type' => 'image', 'source' => ['type' => 'url', 'url' => $part->media->url()]]
                         : ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $part->media->mimeType(), 'data' => $part->media->base64()]],
                     ContentPartType::Audio => throw UnsupportedMediaException::forAudio($this->name()),
+                    ContentPartType::Document => $this->mapDocumentMedia($part),
                 };
             }, $message->content);
 
@@ -629,6 +674,35 @@ class AnthropicProvider extends AbstractProvider
         }
 
         return ['role' => $role, 'content' => $message->content ?? ''];
+    }
+
+    /**
+     * Anthropic's document part (L3): only `application/pdf` has a verified shape, so any other MIME
+     * type is refused before sending. `citations: {enabled: true}` is sent only when requested; a
+     * title/context are kept on the part for future use but never put on the wire (L3: not verified).
+     *
+     * @return array<string, mixed>
+     */
+    private function mapDocumentMedia(ContentPart $part): array
+    {
+        $media = $part->media;
+
+        if ($media->mimeType() !== 'application/pdf') {
+            throw UnsupportedMediaException::forMimeType($this->name(), $media->mimeType());
+        }
+
+        $document = [
+            'type'   => 'document',
+            'source' => $media->isUrl()
+                ? ['type' => 'url', 'url' => $media->url()]
+                : ['type' => 'base64', 'media_type' => 'application/pdf', 'data' => $media->base64()],
+        ];
+
+        if ($part->citations) {
+            $document['citations'] = ['enabled' => true];
+        }
+
+        return $document;
     }
 
     /**

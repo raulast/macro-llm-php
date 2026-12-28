@@ -15,7 +15,10 @@ final class ContentPart
         public readonly string $value,           // text string | image URL | base64 data
         public readonly ?string $mimeType = null, // required for image_base64
         public readonly string $detail = 'auto', // 'auto'|'low'|'high' for image_url
-        public readonly ?MediaFile $media = null, // carries the MediaFile for ImageMedia/Audio parts
+        public readonly ?MediaFile $media = null, // carries the MediaFile for ImageMedia/Audio/Document parts
+        public readonly ?string $title = null,   // document title (Document parts)
+        public readonly ?string $context = null, // document context (Document parts)
+        public readonly bool $citations = false,  // request citations for this document (Document parts)
     ) {}
 
     public static function text(string $text): self
@@ -53,5 +56,30 @@ final class ContentPart
     public static function audio(MediaFile|string $file, ?MediaPolicy $policy = null): self
     {
         return new self(ContentPartType::Audio, '', media: is_string($file) ? MediaFile::from($file, policy: $policy) : $file);
+    }
+
+    /**
+     * A document (PDF) carried as a {@see MediaFile}. Anthropic and Gemini accept it directly;
+     * OpenAI's Chat Completions accept it as a `file` part (fetched locally first if it is a URL);
+     * every other provider throws {@see \MacroLLM\Exception\UnsupportedMediaException} before sending.
+     * `$title`/`$context` are kept for future use only — no verified wire field carries them (odd/tasks/
+     * model-capabilities.md L3). `$citations` requests citation tracking on providers that support it
+     * (Anthropic only; rejected before sending elsewhere, and incompatible with structured output on Anthropic).
+     */
+    public static function document(
+        MediaFile|string $file,
+        ?string $title = null,
+        ?string $context = null,
+        bool $citations = false,
+        ?MediaPolicy $policy = null,
+    ): self {
+        return new self(
+            ContentPartType::Document,
+            '',
+            media: is_string($file) ? MediaFile::from($file, policy: $policy) : $file,
+            title: $title,
+            context: $context,
+            citations: $citations,
+        );
     }
 }

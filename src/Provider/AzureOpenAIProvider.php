@@ -34,6 +34,11 @@ final class AzureOpenAIProvider extends OpenAICompatibleProvider implements
         return "/chat/completions?api-version={$version}";
     }
 
+    protected function supportsFileParts(): bool
+    {
+        return true;
+    }
+
     public function headers(): array
     {
         return array_merge([

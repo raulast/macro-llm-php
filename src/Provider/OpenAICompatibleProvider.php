@@ -10,6 +10,7 @@ use MacroLLM\Message\FinishReason;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\InternalResponse;
+use MacroLLM\Exception\UnsupportedMediaException;
 use MacroLLM\Message\MediaFile;
 use MacroLLM\Message\ResponseFormat;
 use MacroLLM\Message\Role;
@@ -348,6 +349,17 @@ class OpenAICompatibleProvider extends AbstractProvider
         return true;
     }
 
+    /**
+     * Whether this provider accepts a `file` content part on Chat Completions (T3/L3). Verified only for
+     * OpenAI proper and Azure OpenAI (same endpoint contract); every other OpenAI-compatible server
+     * (Ollama measured 400, Groq/DeepSeek/Mistral/xAI/OpenRouter/LlamaCpp/OpenCodeZenGo undocumented)
+     * rejects document parts before sending rather than guessing.
+     */
+    protected function supportsFileParts(): bool
+    {
+        return false;
+    }
+
     /** @return array<string, mixed> */
     private function mapImageMedia(MediaFile $media): array
     {
@@ -358,6 +370,38 @@ class OpenAICompatibleProvider extends AbstractProvider
         return [
             'type'      => 'image_url',
             'image_url' => ['url' => 'data:' . $media->mimeType() . ';base64,' . $media->base64(), 'detail' => 'auto'],
+        ];
+    }
+
+    /**
+     * OpenAI Chat Completions file part (L3): PDF only, `file_data` as a data URL — `file_url` is not
+     * supported on this endpoint, so a URL MediaFile is fetched locally (under its {@see MediaPolicy})
+     * and sent as base64 like any other source. Citations have no documented shape on Chat Completions.
+     *
+     * @return array<string, mixed>
+     */
+    private function mapDocumentMedia(ContentPart $part): array
+    {
+        if (!$this->supportsFileParts()) {
+            throw UnsupportedMediaException::forDocument($this->name());
+        }
+
+        $media = $part->media;
+
+        if ($media->mimeType() !== 'application/pdf') {
+            throw UnsupportedMediaException::forMimeType($this->name(), $media->mimeType());
+        }
+
+        if ($part->citations) {
+            throw UnsupportedMediaException::forDocument($this->name());
+        }
+
+        return [
+            'type' => 'file',
+            'file' => [
+                'filename'  => $media->filename(),
+                'file_data' => 'data:application/pdf;base64,' . $media->base64(),
+            ],
         ];
     }
 
@@ -419,6 +463,7 @@ class OpenAICompatibleProvider extends AbstractProvider
                     ],
                     ContentPartType::ImageMedia => $this->mapImageMedia($part->media),
                     ContentPartType::Audio      => $this->mapAudioMedia($part->media),
+                    ContentPartType::Document   => $this->mapDocumentMedia($part),
                 },
                 $message->content,
             );
