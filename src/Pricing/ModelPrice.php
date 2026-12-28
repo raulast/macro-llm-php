@@ -38,6 +38,9 @@ final readonly class ModelPrice
     private const ANTHROPIC_WRITE_5M_MULTIPLIER = 1.25;
     private const ANTHROPIC_WRITE_1H_MULTIPLIER = 2.0;
 
+    /** Anthropic web search (S4/L4): $10 per 1,000 searches, failed searches not billed (not tracked here). */
+    private const ANTHROPIC_WEB_SEARCH_PER_1000 = 10.0;
+
     public function costFor(Usage $usage, string $priceAsOf, bool $isUpperBound, string $provider = ''): Cost
     {
         $useTier = $this->promptTokensAbove !== null && $usage->promptTokens > $this->promptTokensAbove;
@@ -79,12 +82,20 @@ final readonly class ModelPrice
         );
         $outputCost = round($usage->completionTokens / 1_000_000 * $outputRate, 6);
 
+        // Gemini 3+ web search is billed per executed query with a monthly free tier (S4/L4): not an exact
+        // per-request number this package can compute, so it is never costed (toolCost stays 0, no upper-bound
+        // flag either — `webSearchRequests` is 0 for Gemini and would make this branch a no-op anyway).
+        $toolCost = $provider === 'anthropic'
+            ? round($usage->webSearchRequests / 1000 * self::ANTHROPIC_WEB_SEARCH_PER_1000, 6)
+            : 0.0;
+
         return new Cost(
             inputCost: $inputCost,
             outputCost: $outputCost,
-            total: round($inputCost + $outputCost, 6),
+            total: round($inputCost + $outputCost + $toolCost, 6),
             priceAsOf: $priceAsOf,
             isUpperBound: $isUpperBound,
+            toolCost: $toolCost,
         );
     }
 }

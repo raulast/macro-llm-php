@@ -118,6 +118,9 @@ final class CohereProvider extends AbstractProvider implements
             if ($request->options->parallelToolCalls !== null) {
                 throw new UnsupportedGenerationOptionException('cohere', 'parallelToolCalls');
             }
+            if ($request->options->webSearch !== null) {
+                throw new UnsupportedGenerationOptionException('cohere', 'webSearch');
+            }
             $payload = array_merge($payload, $this->mapGenerationOptions($request->options));
         }
 

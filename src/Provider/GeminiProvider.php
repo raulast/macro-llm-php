@@ -79,10 +79,17 @@ final class GeminiProvider extends AbstractProvider implements
             ];
         }
 
+        $tools = [];
         if (count($request->tools) > 0) {
-            $payload['tools'] = [
-                ['functionDeclarations' => $this->mapTools($request->tools)],
-            ];
+            $tools[] = ['functionDeclarations' => $this->mapTools($request->tools)];
+        }
+        // google_search (S4/L4): kept alongside functionDeclarations when both are present — the reference
+        // does not say that combination is forbidden, but it has not been verified live either.
+        if ($request->options?->webSearch !== null) {
+            $tools[] = ['google_search' => (object) []];
+        }
+        if ($tools !== []) {
+            $payload['tools'] = $tools;
         }
 
         if ($request->responseFormat !== null) {
@@ -272,6 +279,8 @@ final class GeminiProvider extends AbstractProvider implements
         $knownKeys = ['candidates', 'usageMetadata', 'modelVersion'];
         $extra = array_diff_key($providerResponse, array_flip($knownKeys));
 
+        [$citations, $grounding] = $this->parseGroundingMetadata($candidate['groundingMetadata'] ?? null);
+
         return new InternalResponse(
             content: $content,
             finishReason: $finishReason,
@@ -280,7 +289,53 @@ final class GeminiProvider extends AbstractProvider implements
             extra: $extra,
             reasoning: $reasoning,
             providerState: $geminiState,
+            citations: $citations,
+            grounding: $grounding,
         );
+    }
+
+    /**
+     * `google_search` grounding (S4/L4): one {@see \MacroLLM\Message\Citation} per (support, chunk) pair, type
+     * `web_grounding`. `groundingSupports[].segment.{startIndex,endIndex}` are kept as-is in `$contentStart`/
+     * `$contentEnd`: the reference does not say whether these are byte or char offsets, so they travel
+     * unconverted — do not assume they line up with PHP's byte-based `strlen()` offsets used elsewhere in this
+     * package for Anthropic citations. `webSearchQueries`/`searchEntryPoint.renderedContent` are returned
+     * separately as `$grounding`: the ToS requires showing the rendered suggestions widget whenever grounded
+     * results are displayed, so this package never drops `renderedContent` silently.
+     *
+     * @param  array<string, mixed>|null  $metadata
+     * @return array{0: Citation[], 1: array{queries: list<string>, renderedContent: ?string}|null}
+     */
+    private function parseGroundingMetadata(?array $metadata): array
+    {
+        if ($metadata === null) {
+            return [[], null];
+        }
+
+        $chunks = $metadata['groundingChunks'] ?? [];
+        $citations = [];
+        foreach ($metadata['groundingSupports'] ?? [] as $support) {
+            $segment = $support['segment'] ?? [];
+            foreach ($support['groundingChunkIndices'] ?? [] as $chunkIndex) {
+                $web = $chunks[$chunkIndex]['web'] ?? [];
+                $citations[] = new \MacroLLM\Message\Citation(
+                    type: 'web_grounding',
+                    contentStart: $segment['startIndex'] ?? 0,
+                    contentEnd: $segment['endIndex'] ?? 0,
+                    citedText: $segment['text'] ?? null,
+                    url: $web['uri'] ?? null,
+                    title: $web['title'] ?? null,
+                    raw: $support,
+                );
+            }
+        }
+
+        $grounding = [
+            'queries' => $metadata['webSearchQueries'] ?? [],
+            'renderedContent' => $metadata['searchEntryPoint']['renderedContent'] ?? null,
+        ];
+
+        return [$citations, $grounding];
     }
 
     public function parseStreamEvent(string $rawEvent, int $index): ?StreamChunk

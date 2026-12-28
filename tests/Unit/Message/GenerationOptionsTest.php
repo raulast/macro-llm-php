@@ -104,4 +104,28 @@ final class GenerationOptionsTest extends TestCase
         $this->expectExceptionMessage('stop entries must be non-empty strings.');
         new GenerationOptions(stop: ['']);
     }
+
+    /**
+     * Dropping the tool choice for later agent turns must keep every other option. It was rebuilt field by field,
+     * so each option added later (prompt cache, web search) was silently lost from the second turn on.
+     */
+    public function test_without_tool_choice_keeps_every_other_option(): void
+    {
+        $ctor = (new \ReflectionClass(\MacroLLM\Message\GenerationOptions::class))->getConstructor();
+        $names = array_map(fn (\ReflectionParameter $p) => $p->getName(), $ctor->getParameters());
+
+        $options = new \MacroLLM\Message\GenerationOptions(
+            temperature: 0.3, maxTokens: 50, topP: 0.9, stop: ['x'], seed: 7,
+            toolChoice: \MacroLLM\Message\ToolChoice::required(), parallelToolCalls: false,
+            webSearch: new \MacroLLM\Message\WebSearch(maxUses: 2),
+        );
+        $without = $options->withoutToolChoice();
+
+        $this->assertNull($without->toolChoice);
+        foreach ($names as $name) {
+            if ($name !== 'toolChoice') {
+                $this->assertEquals($options->{$name}, $without->{$name}, "option {$name} must survive");
+            }
+        }
+    }
 }

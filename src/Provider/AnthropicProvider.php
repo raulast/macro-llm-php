@@ -105,8 +105,12 @@ class AnthropicProvider extends AbstractProvider
             $payload['stream'] = true;
         }
 
-        if (count($request->tools) > 0) {
-            $payload['tools'] = $this->mapTools($request->tools);
+        $tools = count($request->tools) > 0 ? $this->mapTools($request->tools) : [];
+        if ($options !== null && $options->webSearch !== null) {
+            $tools[] = $this->mapWebSearchTool($options->webSearch);
+        }
+        if ($tools !== []) {
+            $payload['tools'] = $tools;
         }
 
         if ($request->responseFormat !== null) {
@@ -416,6 +420,14 @@ class AnthropicProvider extends AbstractProvider
                     arguments: $block['input'] ?? [],
                 );
             }
+
+            // Server tool blocks (S4/L4) are NOT tool calls: `server_tool_use` (the query the model asked for)
+            // and `web_search_tool_result` (the results) are executed server-side by Anthropic itself, never by
+            // this package's Agent. Both are kept unchanged, in original order, in $reasoningBlocks so the next
+            // turn re-sends them byte-for-byte (encrypted_content must travel back unmodified or 400).
+            if ($block['type'] === 'server_tool_use' || $block['type'] === 'web_search_tool_result') {
+                $reasoningBlocks[] = $block;
+            }
         }
 
         $finishReason = $this->mapStopReason($providerResponse['stop_reason'] ?? 'end_turn');
@@ -474,6 +486,19 @@ class AnthropicProvider extends AbstractProvider
                 $id = $block['id'] ?? null;
                 $name = $block['name'] ?? null;
                 return new StreamChunk(delta: '', index: $index, toolCallDeltas: [new ToolCallDelta(index: $blockIndex, id: $id, name: $name)]);
+            }
+
+            // server_tool_use/web_search_tool_result (S4/L4): common case, arrive whole at content_block_start
+            // (the query/results are server-generated, not model-token-streamed). A server_tool_use block whose
+            // `input` instead streams via input_json_delta is NOT reassembled here: parseStreamEvent is stateless
+            // per call and cannot tell that delta apart from an ordinary tool_use argument delta at the same
+            // index — documented limitation, see ProviderStateAccumulator::anthropicStart().
+            if (($block['type'] ?? '') === 'server_tool_use' || ($block['type'] ?? '') === 'web_search_tool_result') {
+                return new StreamChunk(
+                    delta: '',
+                    index: $index,
+                    providerStateFragment: ['anthropicStart' => ['index' => $blockIndex, 'block' => $block]],
+                );
             }
 
             // thinking (text streamed via deltas below) and redacted_thinking (arrives whole, here) — T7b.
@@ -621,9 +646,13 @@ class AnthropicProvider extends AbstractProvider
             $content = [];
 
             foreach ($anthropicState ?? [] as $block) {
-                $content[] = $block['type'] === 'redacted_thinking'
-                    ? ['type' => 'redacted_thinking', 'data' => $block['data']]
-                    : ['type' => 'thinking', 'thinking' => $block['thinking'], 'signature' => $block['signature']];
+                $content[] = match ($block['type']) {
+                    'redacted_thinking' => ['type' => 'redacted_thinking', 'data' => $block['data']],
+                    'thinking' => ['type' => 'thinking', 'thinking' => $block['thinking'], 'signature' => $block['signature']],
+                    // server_tool_use/web_search_tool_result (S4/L4): already in exact wire shape, re-sent
+                    // unchanged — Anthropic requires encrypted_content to travel back byte-for-byte or 400s.
+                    default => $block,
+                };
             }
 
             if ($message->content !== null) {
@@ -706,6 +735,30 @@ class AnthropicProvider extends AbstractProvider
     }
 
     /**
+     * Anthropic's web search server tool (S4/L4): `web_search_20250305` is used as the default version
+     * (widest platform support) rather than the newer dynamic-filtering/response_inclusion versions.
+     */
+    private function mapWebSearchTool(\MacroLLM\Message\WebSearch $webSearch): array
+    {
+        $tool = ['type' => 'web_search_20250305', 'name' => 'web_search'];
+
+        if ($webSearch->maxUses !== null) {
+            $tool['max_uses'] = $webSearch->maxUses;
+        }
+        if ($webSearch->allowedDomains !== []) {
+            $tool['allowed_domains'] = $webSearch->allowedDomains;
+        }
+        if ($webSearch->blockedDomains !== []) {
+            $tool['blocked_domains'] = $webSearch->blockedDomains;
+        }
+        if ($webSearch->userLocation !== null) {
+            $tool['user_location'] = ['type' => 'approximate', ...$webSearch->userLocation];
+        }
+
+        return $tool;
+    }
+
+    /**
      * @param ToolDefinition[] $tools
      * @return array<int, array<string, mixed>>
      */
@@ -736,6 +789,7 @@ class AnthropicProvider extends AbstractProvider
         $cacheWrite = $raw['cache_creation_input_tokens'] ?? 0;
         $write5m = $raw['cache_creation']['ephemeral_5m_input_tokens'] ?? 0;
         $write1h = $raw['cache_creation']['ephemeral_1h_input_tokens'] ?? 0;
+        $webSearchRequests = $raw['server_tool_use']['web_search_requests'] ?? 0;
         $promptTotal = $input + $cacheRead + $cacheWrite;
 
         return new Usage(
@@ -746,6 +800,7 @@ class AnthropicProvider extends AbstractProvider
             cacheWritePromptTokens: $cacheWrite,
             cacheWrite5mTokens: $write5m,
             cacheWrite1hTokens: $write1h,
+            webSearchRequests: $webSearchRequests,
         );
     }
 

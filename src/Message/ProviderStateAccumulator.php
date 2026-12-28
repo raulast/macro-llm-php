@@ -32,6 +32,14 @@ final class ProviderStateAccumulator
             ];
         } elseif ($type === 'redacted_thinking') {
             $this->anthropicBlocks[$index] = ['type' => 'redacted_thinking', 'data' => $block['data'] ?? ''];
+        } elseif ($type === 'server_tool_use' || $type === 'web_search_tool_result') {
+            // Server tool blocks (S4/L4) are never tool calls to execute: the Agent only acts on `tool_use`
+            // blocks. Carried here unchanged and in original order, so the next turn re-sends them exactly as
+            // Anthropic requires (encrypted_content must travel back unmodified or 400). This only captures the
+            // common case where the block arrives whole at content_block_start; a server_tool_use block whose
+            // `input` streams via input_json_delta is not reassembled (parseStreamEvent is stateless and cannot
+            // tell that delta apart from an ordinary tool_use argument delta at the same index).
+            $this->anthropicBlocks[$index] = $block;
         }
     }
 

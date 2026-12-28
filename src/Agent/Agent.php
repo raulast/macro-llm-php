@@ -269,17 +269,7 @@ final class Agent
             configOverride: $request->configOverride,
             stream: $request->stream,
             responseFormat: $request->responseFormat,
-            options: new \MacroLLM\Message\GenerationOptions(
-                temperature: $options->temperature,
-                maxTokens: $options->maxTokens,
-                topP: $options->topP,
-                stop: $options->stop,
-                seed: $options->seed,
-                reasoningEffort: $options->reasoningEffort,
-                includeReasoning: $options->includeReasoning,
-                toolChoice: null,
-                parallelToolCalls: $options->parallelToolCalls,
-            ),
+            options: $options->withoutToolChoice(),
         );
     }
 

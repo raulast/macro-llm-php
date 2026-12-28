@@ -32,6 +32,14 @@ final class InternalResponse
         public readonly ?array $providerState = null,
         /** @var Citation[] */
         public readonly array $citations = [],
+        /**
+         * Gemini `google_search` grounding (S4/L4): `['queries' => list<string>, 'renderedContent' => ?string]`.
+         * The ToS requires showing `renderedContent`'s search-suggestions widget when grounded results are
+         * displayed. Null when the response carries no groundingMetadata.
+         *
+         * @var array{queries: list<string>, renderedContent: ?string}|null
+         */
+        public readonly ?array $grounding = null,
     ) {}
 
     /** The same response, attributed to the provider that produced it. */
@@ -48,6 +56,7 @@ final class InternalResponse
             reasoning: $this->reasoning,
             providerState: $this->providerState,
             citations: $this->citations,
+            grounding: $this->grounding,
         );
     }
 
@@ -65,6 +74,7 @@ final class InternalResponse
             reasoning: $this->reasoning,
             providerState: $this->providerState,
             citations: $this->citations,
+            grounding: $this->grounding,
         );
     }
 

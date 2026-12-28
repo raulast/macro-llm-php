@@ -280,4 +280,36 @@ final class StreamingToolCallsTest extends TestCase
         $this->assertSame(FinishReason::Stop, $second->response->finishReason);
         $this->assertSame([], $second->response->toolCalls);
     }
+
+    /**
+     * A server tool (web search) runs on Anthropic's side. If its query streams as input_json_delta, those fragments
+     * belong to a block that never started as a client tool_use: they must not become a nameless client tool call,
+     * which the Agent would try to execute and the next request would fail with a dangling tool result.
+     */
+    public function test_fragments_of_a_server_tool_block_never_become_a_client_tool_call(): void
+    {
+        $sse = implode("\n\n", [
+            'event: content_block_start',
+            'data: {"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{}}}',
+            'event: content_block_delta',
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"query\\":\\"weather\\"}"}}',
+            'event: content_block_stop',
+            'data: {"type":"content_block_stop","index":0}',
+            'event: content_block_start',
+            'data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}',
+            'event: content_block_delta',
+            'data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Sunny."}}',
+            'event: message_delta',
+            'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+            'event: message_stop',
+            'data: {"type":"message_stop"}',
+        ]) . "\n\n";
+
+        $chunks = $this->collect($this->anthropic([new Response(200, ['Content-Type' => 'text/event-stream'], $sse)]));
+        $final = end($chunks);
+
+        $this->assertSame([], $final->response->toolCalls);
+        $this->assertNotSame(FinishReason::ToolCalls, $final->response->finishReason);
+        $this->assertSame('Sunny.', $final->response->content);
+    }
 }

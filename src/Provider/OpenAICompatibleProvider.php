@@ -10,6 +10,7 @@ use MacroLLM\Message\FinishReason;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
 use MacroLLM\Message\InternalResponse;
+use MacroLLM\Exception\UnsupportedGenerationOptionException;
 use MacroLLM\Exception\UnsupportedMediaException;
 use MacroLLM\Message\MediaFile;
 use MacroLLM\Message\ResponseFormat;
@@ -73,6 +74,11 @@ class OpenAICompatibleProvider extends AbstractProvider
 
         if ($request->options !== null) {
             $this->assertToolChoiceValid($request->options, $request->tools);
+            // Web search is only reachable via specialized search models on Chat Completions, which always
+            // search and take no tool configuration (S4/L4); not supported here, including on Ollama.
+            if ($request->options->webSearch !== null) {
+                throw new UnsupportedGenerationOptionException($this->name(), 'webSearch');
+            }
             $payload = array_merge($payload, $this->mapGenerationOptions($request->options));
         }
 

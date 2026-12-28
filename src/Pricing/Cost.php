@@ -22,6 +22,8 @@ final readonly class Cost
         public string $priceAsOf,
         public bool $isUpperBound,
         public string $currency = 'USD',
+        /** Server tool usage cost (e.g. Anthropic web search, $10/1,000 searches), already included in `total`. */
+        public float $toolCost = 0.0,
     ) {}
 
     public static function zero(string $priceAsOf): self
@@ -39,6 +41,7 @@ final readonly class Cost
             priceAsOf: $this->priceAsOf,
             isUpperBound: $this->isUpperBound || $other->isUpperBound,
             currency: $this->currency,
+            toolCost: round($this->toolCost + $other->toolCost, 6),
         );
     }
 }

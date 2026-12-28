@@ -34,6 +34,8 @@ final class GenerationOptions
         public readonly ?string $cacheSystemTtl = null,
         /** Anthropic explicit breakpoint on the last tool definition: '5m' or '1h'. */
         public readonly ?string $cacheToolsTtl = null,
+        /** Server-side web search tool (Anthropic web_search / Gemini google_search); null = not offered. */
+        public readonly ?WebSearch $webSearch = null,
     ) {
         foreach (['cacheSystemTtl' => $cacheSystemTtl, 'cacheToolsTtl' => $cacheToolsTtl] as $optionName => $ttl) {
             if ($ttl !== null && $ttl !== '5m' && $ttl !== '1h') {
@@ -77,5 +79,14 @@ final class GenerationOptions
                 $reasoningEffort,
             ));
         }
+    }
+
+    /**
+     * The same options without a tool choice (an Agent forces a tool on its first turn only). Built from every
+     * property rather than a hand-written field list, so an option added later can never be dropped silently.
+     */
+    public function withoutToolChoice(): self
+    {
+        return new self(...[...get_object_vars($this), 'toolChoice' => null]);
     }
 }

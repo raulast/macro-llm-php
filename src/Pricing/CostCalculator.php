@@ -49,6 +49,10 @@ final class CostCalculator
         // bound: those cached tokens are billed at full price, which may overstate the real cost.
         $providerLower = strtolower($provider);
         $isUpperBound = $providerLower === 'gemini' && $price->cachedDiscount === null && $usage->cachedPromptTokens > 0;
+        // Gemini 3+ web search bills per executed query with a monthly free tier (S4/L4); `Usage` carries no
+        // search-request count for Gemini (webSearchQueries is explicitly NOT a billing count), so its cost is
+        // never computed here (toolCost stays 0 for every provider but Anthropic in costFor()) — documented in
+        // references/web-search.md, not silently guessed as free.
 
         return $price->costFor($usage, DefaultPrices::AS_OF, $isUpperBound, $providerLower);
     }

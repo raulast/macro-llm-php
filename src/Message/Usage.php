@@ -25,5 +25,7 @@ final class Usage
         public readonly int $cacheWritePromptTokens = 0,
         public readonly int $cacheWrite5mTokens = 0,
         public readonly int $cacheWrite1hTokens = 0,
+        /** Anthropic server_tool_use.web_search_requests (S4/L4); billed at $10/1,000, failed searches excluded. */
+        public readonly int $webSearchRequests = 0,
     ) {}
 }

@@ -37,7 +37,7 @@ final class StreamAccumulator
 
     public function hasToolCalls(): bool
     {
-        return $this->calls !== [];
+        return $this->toolCalls() !== [];
     }
 
     /** @return ToolCall[] */
@@ -45,13 +45,18 @@ final class StreamAccumulator
     {
         ksort($this->calls);
 
+        // Only fragments of a block that started as a client tool call (it carries a name) are tool calls.
+        // Argument fragments of a server tool block (e.g. Anthropic web_search's query) have none: they run on the
+        // provider's side and must never be executed by the Agent.
+        $named = array_filter($this->calls, static fn (array $c): bool => $c['name'] !== null && $c['name'] !== '');
+
         return array_values(array_map(
             fn(array $c): ToolCall => new ToolCall(
                 id: $c['id'] ?? uniqid('tc_', true),
                 name: $c['name'] ?? '',
                 arguments: ToolWire::arguments($c['arguments']),
             ),
-            $this->calls,
+            $named,
         ));
     }
 }
