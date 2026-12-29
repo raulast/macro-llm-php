@@ -163,9 +163,11 @@ final class MacroLLM
                     $data = $this->send($name, fn (): array => (new HttpClient(
                         $instance->baseUrl(),
                         $instance->headers(),
-                        $mergedConfig->timeout(),
-                        $mergedConfig->retries(),
-                        $mergedConfig->retryDelayMs(),
+                        // A provider's own timeout/retries/delay win (documented as per-provider overrides; a slow
+                        // local model needs more than the global default).
+                        $mergedConfig->provider($name)?->timeout ?? $mergedConfig->timeout(),
+                        $mergedConfig->provider($name)?->retries ?? $mergedConfig->retries(),
+                        $mergedConfig->provider($name)?->retryDelayMs ?? $mergedConfig->retryDelayMs(),
                         $this->httpHandlerFactory !== null ? ($this->httpHandlerFactory)() : null,
                         connectTimeout: null,
                         observer: $this->observer,
@@ -245,9 +247,11 @@ final class MacroLLM
                     return $this->send($name, fn (): \Generator => (new HttpClient(
                         $instance->baseUrl(),
                         $instance->headers(),
-                        $mergedConfig->timeout(),
-                        $mergedConfig->retries(),
-                        $mergedConfig->retryDelayMs(),
+                        // A provider's own timeout/retries/delay win (documented as per-provider overrides; a slow
+                        // local model needs more than the global default).
+                        $mergedConfig->provider($name)?->timeout ?? $mergedConfig->timeout(),
+                        $mergedConfig->provider($name)?->retries ?? $mergedConfig->retries(),
+                        $mergedConfig->provider($name)?->retryDelayMs ?? $mergedConfig->retryDelayMs(),
                         // The same `@internal` seam `chat()` passes. Its absence was why this path had no offline test
                         // at all: without it every attempt is a real network call, so nothing could stub a stream.
                         $this->httpHandlerFactory !== null ? ($this->httpHandlerFactory)() : null,

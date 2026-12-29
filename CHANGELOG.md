@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (in `0.x`, a minor release may change behaviour).
 
+## [0.4.2] - unreleased
+
+### Fixed
+
+- **`chat()` and `stream()` honour a provider's own `timeout`, `retries` and `retry_delay_ms`.** They always used
+  the global values, although the config documents these as per-provider overrides: with `timeout: 240` on the
+  Ollama provider, calls to a slow CPU model were still cut at the global 30 s (cURL 28). A provider without its
+  own value keeps the global one. Reported by contextchatbot.
+
 ## [0.4.1] - 2026-12-28
 
 ### Fixed
