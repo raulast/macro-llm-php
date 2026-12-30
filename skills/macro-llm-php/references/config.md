@@ -68,7 +68,20 @@ The canonical shape above is also the documented default for every key; the Defa
 | `extra_body` | `array` | `[]` | Fields merged into every request body sent to that provider (chat and stream), for wire options the package does not model, e.g. `['temperature' => 0.2, 'seed' => 7]`. A field the package builds (`model`, `messages`, `tools`, `stream`, `response_format`, ...) cannot be replaced: `ExtraBodyConflictException` is thrown before anything is sent. This now also includes any field a request's `GenerationOptions` builds (`temperature`, `max_tokens`/`maxOutputTokens`, `top_p`/`topP`, `stop`/`stop_sequences`/`stopSequences`, `seed`) — `extra_body` can no longer carry a field set by `GenerationOptions` on the same request. Provider-scoped, so a fallback provider never receives it; a per-request `configOverride` for the same provider replaces it. |
 | `reasoning_effort` | `?string` | `null` | Sent as the `reasoning_effort` body field. On Ollama's `/v1` endpoint `'none'` turns reasoning off for thinking models (measured on `lfm3:1.7b`: 10.5 s → 0.87 s); `think: false` is ignored on that endpoint. Setting it together with `extra_body['reasoning_effort']` is a conflict. Providers whose API has no such field reject it with their own 4xx. |
 
-The three nullable numeric fields — `timeout`, `retries`, and `retry_delay_ms` — are typed `?int`, where `null` means "not overridden — the global `Config` value wins".
+The three nullable numeric fields — `timeout`, `retries`, and `retry_delay_ms` — are typed `?int`, where `null`
+means "not overridden". A provider's own value always wins; what `null` falls back to depends on the call:
+
+| Call | `timeout` fallback | `retries` / `retry_delay_ms` fallback |
+|---|---|---|
+| `chat()`, `stream()` (and agents built on them) | global `Config` `timeout` (default 30 s) | global `Config` values |
+| embeddings, reranking | 30 s | 0 / 500 ms |
+| decisions, batch, token counting | 60 s | 0 / 500 ms |
+| images, audio (speech, transcription, translation) | 120 s (ElevenLabs 60 s) | 0 / 500 ms |
+
+The capability calls do not read the global `Config` values, so a slow image or audio endpoint keeps its longer
+default; set the provider's own `timeout` to change it. There is exactly one retry loop (in `HttpClient`), so
+`retries: 0` on a provider means one attempt on every path. A configured `fallback` chain moves to a different
+provider; it never re-sends to the same one.
 
 ### Environment variables
 
