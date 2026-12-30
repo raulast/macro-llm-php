@@ -156,9 +156,7 @@ class AgentToolScopeTest extends TestCase
     private function callResolveToolMap(Agent $agent): array
     {
         $ref = new \ReflectionMethod(Agent::class, 'resolveToolMap');
-        $ref->setAccessible(true);
         $configRef = new \ReflectionProperty(Agent::class, 'config');
-        $configRef->setAccessible(true);
         return $ref->invoke($agent, $configRef->getValue($agent));
     }
 

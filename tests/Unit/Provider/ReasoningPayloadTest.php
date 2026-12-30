@@ -56,7 +56,6 @@ final class ReasoningPayloadTest extends TestCase
         $llm = new MacroLLM($config, $providers, $tools, new SkillRegistry($tools));
 
         $ref = new \ReflectionMethod(MacroLLM::class, 'withProviderFields');
-        $ref->setAccessible(true);
         $provider = $providers->get('openai-compatible');
         $payload = $provider->toPayload($this->request(new GenerationOptions(reasoningEffort: 'low')));
         $payload = $ref->invoke(null, 'openai-compatible', $payload, $config);
@@ -78,7 +77,6 @@ final class ReasoningPayloadTest extends TestCase
         $providers->register(new OpenAICompatibleProvider($config->provider('openai-compatible')));
 
         $ref = new \ReflectionMethod(MacroLLM::class, 'withProviderFields');
-        $ref->setAccessible(true);
         $provider = $providers->get('openai-compatible');
         $payload = $provider->toPayload($this->request(null));
         $payload = $ref->invoke(null, 'openai-compatible', $payload, $config);

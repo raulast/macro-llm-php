@@ -9,7 +9,7 @@ Provider-agnostic AI client for Laravel, Slim 4, and standalone PHP.
 
 ## Overview
 
-MacroLLM provides a unified interface to interact with any AI provider from any PHP 8.1+ application. Call `$llm->chat(...)` with the same request format regardless of which provider is behind the call — swap providers by changing a single string.
+MacroLLM provides a unified interface to interact with any AI provider from any PHP 8.2+ application. Call `$llm->chat(...)` with the same request format regardless of which provider is behind the call — swap providers by changing a single string.
 
 Internally, every request and response flows through a normalized format (`InternalRequest` / `InternalResponse`). Providers implement bidirectional normalization: your application code stays the same. This decouples business logic from vendor-specific APIs and makes provider migration a configuration change, not a rewrite.
 
@@ -35,7 +35,7 @@ On top of the provider layer, MacroLLM provides a full agentic stack: **Skills**
 - Laravel integration (ServiceProvider, Facade, auto-discovery, `vendor:publish`)
 - Slim 4 integration (`MacroLLMSlimExtension`)
 - Standalone PHP — no framework required
-- PHP 8.1+ (enums, readonly classes, fibers)
+- PHP 8.2+ (enums, readonly classes, fibers)
 
 ## Supported Providers
 
@@ -85,7 +85,7 @@ if ($llm->providers()->get('gemini') instanceof \MacroLLM\Contract\EmbeddingProv
 
 ## Requirements
 
-- PHP ^8.1
+- PHP ^8.2
 - Laravel ^10 | ^11 (optional, for Laravel integration)
 
 ## Installation

@@ -8,7 +8,7 @@ license: MIT
 
 ## Purpose
 
-`macro-llm-php` is a provider-agnostic AI client Composer package for PHP 8.1+.
+`macro-llm-php` is a provider-agnostic AI client Composer package for PHP 8.2+.
 It uses a thin Guzzle HTTP layer (no `illuminate/http` required in core) for all provider communication,
 exposing a unified interface (`InternalRequest` / `InternalResponse`) across **15 AI providers**.
 It ships a full agentic stack: Skills, Agents, multi-agent Orchestration, MCP client, and MCP server.

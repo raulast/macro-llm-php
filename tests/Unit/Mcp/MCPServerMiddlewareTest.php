@@ -386,7 +386,6 @@ final class MCPServerMiddlewareTest extends TestCase
         $middleware = new MCPServerMiddleware($this->serverWithTools());
 
         $jsonResponse = new ReflectionMethod($middleware, 'jsonResponse');
-        $jsonResponse->setAccessible(true);
 
         $response = $jsonResponse->invoke($middleware, ['bad' => "\xB1\x31"]);
 
