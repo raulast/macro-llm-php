@@ -269,7 +269,7 @@ final class GeminiProvider extends AbstractProvider implements
 
         $finishReason = $this->mapFinishReason($candidate['finishReason'] ?? 'STOP');
 
-        $usage = new Usage();
+        $usage = new Usage(reported: false, breakdownReported: false);
         if (isset($providerResponse['usageMetadata'])) {
             $usage = new Usage(
                 promptTokens: $providerResponse['usageMetadata']['promptTokenCount'] ?? 0,

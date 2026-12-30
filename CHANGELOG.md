@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A streamed response keeps the provider's `total_tokens`** when the provider reports only the total: it
+  was recomputed as prompt + completion and became 0, while the same response without streaming kept it.
 - **`composer.json` now requires PHP `^8.2`.** The package has declared `readonly` classes since `0.1.0`,
   which `require 8.1` could never satisfy; a PHP 8.1 install failed at runtime instead of being blocked
   by Composer at install time. Reported by contextchatbot.
@@ -32,6 +34,18 @@ everything the package throws for those problems, including connection failures 
 capabilities. See `skills/macro-llm-php/references/exceptions.md` for the full catalog and the small,
 deliberate set of programmer-error exceptions (`\InvalidArgumentException` / `\LogicException`) that stay
 outside this hierarchy.
+
+### Added
+
+- **`Usage::$reported` and `Usage::$breakdownReported`** (both `bool`, default `true`) distinguish "0 tokens"
+  from "not informed" (S5). `$reported` is `false` when a provider response carried no usage at all;
+  `$breakdownReported` is `false` when a provider reported only a total (e.g. only `total_tokens`), with no
+  prompt/completion split — in that case `promptTokens`/`completionTokens` stay `0` and `CostCalculator` still
+  returns `null` rather than a cost computed from zeros. Reported by contextchatbot.
+
+  ```php
+  $r->usage->breakdownReported // false → the provider did not report it
+  ```
 
 ## [0.4.2] - 2026-12-28
 

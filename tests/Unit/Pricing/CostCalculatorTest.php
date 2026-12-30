@@ -60,6 +60,14 @@ final class CostCalculatorTest extends TestCase
         $this->assertSame(0.008, $cost->total);
     }
 
+    /** S5/L4 — a total-only Usage (breakdownReported false) must never be billed as if prompt/completion were 0. */
+    public function test_breakdown_not_reported_never_computes_a_misleading_cost_from_zeros(): void
+    {
+        $cost = $this->calculator()->forResponse('openai', 'gpt-4o', new Usage(totalTokens: 15, breakdownReported: false));
+
+        $this->assertNull($cost);
+    }
+
     public function test_anthropic_haiku_tier_just_below_threshold_uses_base_rate(): void
     {
         $cost = $this->calculator()->forResponse('anthropic', 'claude-haiku-5-5', new Usage(99_999, 1000, 100_999));

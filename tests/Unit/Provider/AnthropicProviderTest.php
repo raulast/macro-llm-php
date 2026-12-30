@@ -207,6 +207,19 @@ class AnthropicProviderTest extends TestCase
         $this->assertSame(12, $response->usage->promptTokens);
         $this->assertSame(11, $response->usage->completionTokens);
         $this->assertSame(23, $response->usage->totalTokens); // 12 + 11
+        $this->assertTrue($response->usage->reported);
+    }
+
+    public function testToResponseHandlesMissingUsageMarksUsageNotReported(): void
+    {
+        $fixture = $this->fixtureJson('anthropic', 'chat-basic');
+        unset($fixture['usage']);
+        $provider = $this->makeProvider();
+
+        $response = $provider->toResponse($fixture);
+
+        $this->assertSame(0, $response->usage->totalTokens);
+        $this->assertFalse($response->usage->reported);
     }
 
     public function testToResponsePassesExtraFields(): void

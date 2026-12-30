@@ -61,6 +61,19 @@ class GeminiProviderTest extends TestCase
         $this->assertSame(8, $response->usage->promptTokens);
         $this->assertSame(9, $response->usage->completionTokens);
         $this->assertSame(17, $response->usage->totalTokens);
+        $this->assertTrue($response->usage->reported);
+    }
+
+    public function testToResponseHandlesMissingUsageMetadataMarksUsageNotReported(): void
+    {
+        $fixture = $this->fixtureJson('gemini', 'chat-basic');
+        unset($fixture['usageMetadata']);
+        $provider = $this->makeProvider();
+
+        $response = $provider->toResponse($fixture);
+
+        $this->assertSame(0, $response->usage->totalTokens);
+        $this->assertFalse($response->usage->reported);
     }
 
     public function testToResponsePassesExtraFields(): void

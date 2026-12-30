@@ -80,6 +80,7 @@ class CohereProviderTest extends TestCase
         $this->assertSame(8, $response->usage->promptTokens);
         $this->assertSame(4, $response->usage->completionTokens);
         $this->assertSame(12, $response->usage->totalTokens);
+        $this->assertTrue($response->usage->reported);
     }
 
     public function testToResponseHandlesMissingUsage(): void
@@ -95,6 +96,7 @@ class CohereProviderTest extends TestCase
         $response = $provider->toResponse($fixture);
 
         $this->assertSame(0, $response->usage->totalTokens);
+        $this->assertFalse($response->usage->reported);
     }
 
     // ── parseStreamEvent ──────────────────────────────────────────────────

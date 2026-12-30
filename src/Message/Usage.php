@@ -27,5 +27,9 @@ final class Usage
         public readonly int $cacheWrite1hTokens = 0,
         /** Anthropic server_tool_use.web_search_requests (S4/L4); billed at $10/1,000, failed searches excluded. */
         public readonly int $webSearchRequests = 0,
+        /** False when the provider response carried no usage information at all (S5/L4). */
+        public readonly bool $reported = true,
+        /** False when the provider reported only a total, with no prompt/completion split (S5/L4). */
+        public readonly bool $breakdownReported = true,
     ) {}
 }

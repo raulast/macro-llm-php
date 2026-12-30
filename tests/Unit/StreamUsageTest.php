@@ -227,4 +227,91 @@ final class StreamUsageTest extends TestCase
         // No price table entry for 'command-r' → cost is null, never guessed.
         $this->assertNull($response->cost);
     }
+
+    public function test_openai_compatible_stream_without_usage_marks_usage_not_reported(): void
+    {
+        $sse = implode("\n\n", [
+            'data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":null}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+            'data: [DONE]',
+        ]) . "\n\n";
+
+        $config = Config::fromArray(['providers' => ['openai' => ['api_key' => 'k', 'default_model' => 'gpt-4o']]]);
+        $llm = $this->llmFor('openai', new OpenAIProvider($config->provider('openai')), [new Response(200, ['Content-Type' => 'text/event-stream'], $sse)]);
+        $response = $this->finalResponse($this->collect($llm));
+
+        $this->assertSame('Hi', $response->content);
+        $this->assertFalse($response->usage->reported);
+        $this->assertFalse($response->usage->breakdownReported);
+        $this->assertNull($response->cost);
+    }
+
+    public function test_openai_compatible_stream_with_usage_marks_usage_reported(): void
+    {
+        $sse = implode("\n\n", [
+            'data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":null}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}',
+            'data: [DONE]',
+        ]) . "\n\n";
+
+        $config = Config::fromArray(['providers' => ['openai' => ['api_key' => 'k', 'default_model' => 'gpt-4o']]]);
+        $llm = $this->llmFor('openai', new OpenAIProvider($config->provider('openai')), [new Response(200, ['Content-Type' => 'text/event-stream'], $sse)]);
+        $response = $this->finalResponse($this->collect($llm));
+
+        $this->assertTrue($response->usage->reported);
+        $this->assertTrue($response->usage->breakdownReported);
+    }
+
+    /** S5/L4 — breakdownReported combines across usage-bearing chunks with AND, never losing a false. */
+    public function test_breakdown_reported_combines_across_chunks_with_and(): void
+    {
+        $sse = implode("\n\n", [
+            'data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":null}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"total_tokens":20}}',
+            'data: [DONE]',
+        ]) . "\n\n";
+
+        $config = Config::fromArray(['providers' => ['openai' => ['api_key' => 'k', 'default_model' => 'gpt-4o']]]);
+        $llm = $this->llmFor('openai', new OpenAIProvider($config->provider('openai')), [new Response(200, ['Content-Type' => 'text/event-stream'], $sse)]);
+        $response = $this->finalResponse($this->collect($llm));
+
+        $this->assertTrue($response->usage->reported);
+        $this->assertFalse($response->usage->breakdownReported);
+    }
+
+    /** Order must not matter: a total-only chunk first and a full breakdown later is still "not fully reported". */
+    public function test_breakdown_reported_combines_across_chunks_regardless_of_order(): void
+    {
+        $sse = implode("\n\n", [
+            'data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":null}],"usage":{"total_tokens":15}}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}',
+            'data: [DONE]',
+        ]) . "\n\n";
+
+        $config = Config::fromArray(['providers' => ['openai' => ['api_key' => 'k', 'default_model' => 'gpt-4o']]]);
+        $llm = $this->llmFor('openai', new OpenAIProvider($config->provider('openai')), [new Response(200, ['Content-Type' => 'text/event-stream'], $sse)]);
+        $response = $this->finalResponse($this->collect($llm));
+
+        $this->assertFalse($response->usage->breakdownReported);
+        $this->assertSame(15, $response->usage->totalTokens);
+    }
+
+    public function test_openai_compatible_stream_with_only_total_tokens_marks_breakdown_not_reported(): void
+    {
+        $sse = implode("\n\n", [
+            'data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":null}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"total_tokens":15}}',
+            'data: [DONE]',
+        ]) . "\n\n";
+
+        $config = Config::fromArray(['providers' => ['openai' => ['api_key' => 'k', 'default_model' => 'gpt-4o']]]);
+        $llm = $this->llmFor('openai', new OpenAIProvider($config->provider('openai')), [new Response(200, ['Content-Type' => 'text/event-stream'], $sse)]);
+        $response = $this->finalResponse($this->collect($llm));
+
+        $this->assertTrue($response->usage->reported);
+        $this->assertFalse($response->usage->breakdownReported);
+        // The provider's own total survives streaming, as in the non-streamed path (it used to become 0).
+        $this->assertSame(15, $response->usage->totalTokens);
+        $this->assertNull($response->cost);
+    }
 }

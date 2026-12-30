@@ -219,7 +219,7 @@ final class CohereProvider extends AbstractProvider implements
             );
         }
 
-        $usage = new Usage();
+        $usage = new Usage(reported: false, breakdownReported: false);
         if (isset($providerResponse['usage']['billed_units'])) {
             $b = $providerResponse['usage']['billed_units'];
             $usage = new Usage(

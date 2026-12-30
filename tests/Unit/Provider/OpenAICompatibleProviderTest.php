@@ -151,6 +151,39 @@ class OpenAICompatibleProviderTest extends TestCase
         $response = $provider->toResponse($fixture);
 
         $this->assertSame(0, $response->usage->totalTokens);
+        $this->assertFalse($response->usage->reported);
+        $this->assertFalse($response->usage->breakdownReported);
+    }
+
+    public function testToResponseFullUsageReportsBothFlagsTrue(): void
+    {
+        $fixture = [
+            'choices' => [['message' => ['content' => 'hi'], 'finish_reason' => 'stop']],
+            'usage'   => ['prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15],
+        ];
+        $provider = $this->makeProvider();
+
+        $response = $provider->toResponse($fixture);
+
+        $this->assertTrue($response->usage->reported);
+        $this->assertTrue($response->usage->breakdownReported);
+    }
+
+    public function testToResponseOnlyTotalTokensMarksBreakdownNotReported(): void
+    {
+        $fixture = [
+            'choices' => [['message' => ['content' => 'hi'], 'finish_reason' => 'stop']],
+            'usage'   => ['total_tokens' => 15],
+        ];
+        $provider = $this->makeProvider();
+
+        $response = $provider->toResponse($fixture);
+
+        $this->assertTrue($response->usage->reported);
+        $this->assertFalse($response->usage->breakdownReported);
+        $this->assertSame(0, $response->usage->promptTokens);
+        $this->assertSame(0, $response->usage->completionTokens);
+        $this->assertSame(15, $response->usage->totalTokens);
     }
 
     // ── parseStreamEvent ──────────────────────────────────────────────────
@@ -204,6 +237,30 @@ class OpenAICompatibleProviderTest extends TestCase
 
         $this->assertNotNull($chunk);
         $this->assertTrue($chunk->finished);
+    }
+
+    public function testParseStreamEventOnlyTotalTokensMarksBreakdownNotReported(): void
+    {
+        $provider = $this->makeProvider();
+        $raw = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"total_tokens":15}}';
+
+        $chunk = $provider->parseStreamEvent($raw, 0);
+
+        $this->assertNotNull($chunk->usage);
+        $this->assertTrue($chunk->usage->reported);
+        $this->assertFalse($chunk->usage->breakdownReported);
+        $this->assertSame(15, $chunk->usage->totalTokens);
+    }
+
+    public function testParseStreamEventFullUsageMarksBreakdownReported(): void
+    {
+        $provider = $this->makeProvider();
+        $raw = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}';
+
+        $chunk = $provider->parseStreamEvent($raw, 0);
+
+        $this->assertNotNull($chunk->usage);
+        $this->assertTrue($chunk->usage->breakdownReported);
     }
 
     // ── toPayload: multimodal ──────────────────────────────────────────────

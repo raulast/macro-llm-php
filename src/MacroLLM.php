@@ -291,6 +291,8 @@ final class MacroLLM
         $usageCacheWrite5mTokens = 0;
         $usageCacheWrite1hTokens = 0;
         $sawUsage = false;
+        $breakdownReported = true;
+        $usageTotalTokens = 0;
         $reasoning = '';
 
         // Parse SSE events incrementally as they arrive. Every event this codebase sees carries exactly one
@@ -346,6 +348,8 @@ final class MacroLLM
                 }
                 if ($chunk?->usage !== null) {
                     $sawUsage = true;
+                    $breakdownReported = $breakdownReported && $chunk->usage->breakdownReported;
+                    $usageTotalTokens = max($usageTotalTokens, $chunk->usage->totalTokens);
                     if ($chunk->usage->promptTokens !== 0) {
                         $usagePromptTokens = $chunk->usage->promptTokens;
                     }
@@ -434,15 +438,17 @@ final class MacroLLM
                 toolCalls: $toolCalls->toolCalls(),
                 usage: $sawUsage
                     ? new Usage(
-                        $usagePromptTokens,
-                        $usageCompletionTokens,
-                        $usagePromptTokens + $usageCompletionTokens,
-                        $usageCachedPromptTokens,
-                        $usageCacheWritePromptTokens,
-                        $usageCacheWrite5mTokens,
-                        $usageCacheWrite1hTokens,
+                        promptTokens: $usagePromptTokens,
+                        completionTokens: $usageCompletionTokens,
+                        // A provider that reports only total_tokens keeps it (prompt + completion would be 0).
+                        totalTokens: max($usagePromptTokens + $usageCompletionTokens, $usageTotalTokens),
+                        cachedPromptTokens: $usageCachedPromptTokens,
+                        cacheWritePromptTokens: $usageCacheWritePromptTokens,
+                        cacheWrite5mTokens: $usageCacheWrite5mTokens,
+                        cacheWrite1hTokens: $usageCacheWrite1hTokens,
+                        breakdownReported: $breakdownReported,
                     )
-                    : new Usage(),
+                    : new Usage(reported: false, breakdownReported: false),
                 reasoning: $reasoning !== '' ? $reasoning : null,
                 providerState: $providerStateAcc->toProviderState(),
                 citations: $citations,

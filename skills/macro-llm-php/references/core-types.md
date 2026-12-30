@@ -21,7 +21,7 @@ to a file under that tree (for example `MacroLLM\Message\InternalRequest` maps t
 | `ToolCallDelta` | `MacroLLM\Message` | One tool-call fragment arriving mid-stream (`index`, `id`, `name`, `argumentsDelta`) |
 | `StreamAccumulator` | `MacroLLM\Message` | Assembles `ToolCallDelta` fragments across one stream into complete `ToolCall`s |
 | `ProviderStateAccumulator` | `MacroLLM\Message` | Assembles `StreamChunk::$providerStateFragment` fragments across one stream into `InternalResponse::$providerState` (T7b) |
-| `Usage` | `MacroLLM\Message` | Token usage metadata |
+| `Usage` | `MacroLLM\Message` | Token usage metadata; `$reported` (default `true`) is `false` when the provider response carried no usage at all, `$breakdownReported` (default `true`) is `false` when the provider gave only a total with no prompt/completion split (S5) |
 | `Role` (enum) | `MacroLLM\Message` | system\|user\|assistant\|tool |
 | `FinishReason` (enum) | `MacroLLM\Message` | Stop\|ToolCalls\|Length\|ContentFilter\|Error |
 | `ContentPart` | `MacroLLM\Message` | Single part within a multimodal message |

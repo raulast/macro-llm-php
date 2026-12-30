@@ -222,15 +222,17 @@ class OpenAICompatibleProvider extends AbstractProvider
             }
         }
 
-        $usage = new Usage();
+        $usage = new Usage(reported: false, breakdownReported: false);
         if (isset($providerResponse['usage'])) {
             $details = $providerResponse['usage']['prompt_tokens_details'] ?? [];
+            $breakdownReported = isset($providerResponse['usage']['prompt_tokens']) && isset($providerResponse['usage']['completion_tokens']);
             $usage = new Usage(
                 promptTokens: $providerResponse['usage']['prompt_tokens'] ?? 0,
                 completionTokens: $providerResponse['usage']['completion_tokens'] ?? 0,
                 totalTokens: $providerResponse['usage']['total_tokens'] ?? 0,
                 cachedPromptTokens: $details['cached_tokens'] ?? 0,
                 cacheWritePromptTokens: $details['cache_write_tokens'] ?? 0,
+                breakdownReported: $breakdownReported,
             );
         }
 
@@ -282,12 +284,14 @@ class OpenAICompatibleProvider extends AbstractProvider
         $usage = null;
         if (isset($data['usage'])) {
             $details = $data['usage']['prompt_tokens_details'] ?? [];
+            $breakdownReported = isset($data['usage']['prompt_tokens']) && isset($data['usage']['completion_tokens']);
             $usage = new Usage(
                 promptTokens: $data['usage']['prompt_tokens'] ?? 0,
                 completionTokens: $data['usage']['completion_tokens'] ?? 0,
                 totalTokens: $data['usage']['total_tokens'] ?? 0,
                 cachedPromptTokens: $details['cached_tokens'] ?? 0,
                 cacheWritePromptTokens: $details['cache_write_tokens'] ?? 0,
+                breakdownReported: $breakdownReported,
             );
         }
 

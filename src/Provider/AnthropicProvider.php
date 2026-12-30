@@ -452,7 +452,7 @@ class AnthropicProvider extends AbstractProvider implements BatchProviderInterfa
 
         $finishReason = $this->mapStopReason($providerResponse['stop_reason'] ?? 'end_turn');
 
-        $usage = new Usage();
+        $usage = new Usage(reported: false, breakdownReported: false);
         if (isset($providerResponse['usage'])) {
             $usage = self::usageFromAnthropic($providerResponse['usage']);
         }

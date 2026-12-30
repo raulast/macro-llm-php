@@ -38,7 +38,9 @@ over the threshold:
   to a priced API.
 - A provider/model this table does not know returns `null`, never a guessed number.
 - A response with zero prompt AND zero completion tokens is treated as "no usage reported" and also
-  returns `null`, rather than a misleading `$0`.
+  returns `null`, rather than a misleading `$0`. This also covers `Usage::$breakdownReported === false`
+  (the provider gave only a total, e.g. `total_tokens` with no prompt/completion split): `promptTokens`
+  and `completionTokens` stay `0` in that case, so cost is `null`, never computed from the total.
 
 ## Streaming
 
