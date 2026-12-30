@@ -6,6 +6,7 @@ namespace MacroLLM\Provider;
 
 use MacroLLM\Exception\MacroLLMException;
 use MacroLLM\Exception\ProviderRequestException;
+use MacroLLM\Exception\ProviderUnreachableException;
 
 /**
  * Which failures justify trying a DIFFERENT provider.
@@ -37,6 +38,12 @@ final class FailoverPolicy
     {
         if ($failure instanceof ProviderRequestException) {
             return in_array($failure->statusCode, self::RETRYABLE_STATUSES, true);
+        }
+
+        // A connection failure is a transport problem even though it is now a MacroLLMException subclass,
+        // so it must be checked before the generic exclusion below.
+        if ($failure instanceof ProviderUnreachableException) {
+            return true;
         }
 
         // Any other package exception is about the request, the configuration or the schema — never the transport.

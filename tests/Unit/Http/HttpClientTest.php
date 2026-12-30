@@ -11,6 +11,7 @@ use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use MacroLLM\Exception\ProviderRequestException;
+use MacroLLM\Exception\ProviderUnreachableException;
 use MacroLLM\Http\HttpClient;
 use MacroLLM\Tests\TestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -40,6 +41,7 @@ final class HttpClientTest extends TestCase
         int $retries = 0,
         int $retryDelayMs = 0,
         ?int $connectTimeout = null,
+        ?string $providerName = null,
     ): HttpClient {
         $mock  = new MockHandler($queue);
         $stack = HandlerStack::create($mock);
@@ -53,7 +55,66 @@ final class HttpClientTest extends TestCase
             retryDelayMs: $retryDelayMs,
             handler: $stack,
             connectTimeout: $connectTimeout,
+            providerName: $providerName,
         );
+    }
+
+    // ---------------------------------------------------------------------------
+    // ProviderUnreachableException — a connection failure is a MacroLLMException subclass
+    // ---------------------------------------------------------------------------
+
+    public function testConnectionFailureThrowsProviderUnreachableExceptionWithProviderName(): void
+    {
+        $client = $this->makeClient(
+            queue: [new ConnectException('cURL error 28: Connection timed out', new Request('POST', 'http://test.example/v1/completions'))],
+            retries: 0,
+            providerName: 'ollama',
+        );
+
+        try {
+            $client->post('/completions', ['model' => 'test']);
+            $this->fail('expected a ProviderUnreachableException');
+        } catch (ProviderUnreachableException $e) {
+            $this->assertSame('ollama', $e->providerName);
+            $this->assertSame('http://test.example', $e->endpoint);
+            $this->assertStringContainsString('Provider "ollama"', $e->getMessage());
+            $this->assertStringContainsString('cURL error 28', $e->getMessage());
+            $this->assertInstanceOf(ConnectException::class, $e->getPrevious());
+        }
+    }
+
+    public function testConnectionFailureFallsBackToEndpointWhenProviderNameIsNull(): void
+    {
+        $client = $this->makeClient(
+            queue: [new ConnectException('cURL error 6: Could not resolve host', new Request('POST', 'http://test.example/v1/completions'))],
+            retries: 0,
+        );
+
+        try {
+            $client->post('/completions', ['model' => 'test']);
+            $this->fail('expected a ProviderUnreachableException');
+        } catch (ProviderUnreachableException $e) {
+            $this->assertNull($e->providerName);
+            $this->assertStringContainsString('http://test.example', $e->getMessage());
+        }
+    }
+
+    public function testConnectionFailureIsCaughtAsRuntimeException(): void
+    {
+        $client = $this->makeClient(
+            queue: [new ConnectException('cURL error 28: Connection timed out', new Request('POST', 'http://test.example/v1/completions'))],
+            retries: 0,
+        );
+
+        $caught = false;
+
+        try {
+            $client->post('/completions', ['model' => 'test']);
+        } catch (\RuntimeException $e) {
+            $caught = true;
+        }
+
+        $this->assertTrue($caught, 'ProviderUnreachableException must still be a \RuntimeException.');
     }
 
     // ---------------------------------------------------------------------------

@@ -4,6 +4,35 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (in `0.x`, a minor release may change behaviour).
 
+## [0.4.3] - unreleased
+
+### Fixed
+
+- **`composer.json` now requires PHP `^8.2`.** The package has declared `readonly` classes since `0.1.0`,
+  which `require 8.1` could never satisfy; a PHP 8.1 install failed at runtime instead of being blocked
+  by Composer at install time. Reported by contextchatbot.
+- **A connection failure is now `ProviderUnreachableException`, a `MacroLLMException` subclass, instead of a
+  bare `\RuntimeException`.** `HttpClient::guard()` wrapped a Guzzle `ConnectException` as
+  `new \RuntimeException('Connection failed: ...')`, so a caller doing `catch (MacroLLMException $e)` never
+  caught a transport failure. The new exception still extends `\RuntimeException`, so an existing
+  `catch (\RuntimeException $e)` keeps working, and it is still explicitly failoverable with reason
+  `connection_failed` in `FailoverPolicy`, so a configured fallback chain hops on a connection failure exactly
+  as before. Reported by contextchatbot.
+- **"No provider configured", "Provider does not support X" and "No provider available" are now
+  `UnsupportedCapabilityException`, a `MacroLLMException` subclass, instead of a bare `\RuntimeException`.**
+  These are raised before any request is sent (embeddings, images, audio, transcription, translation,
+  reranking, decisions, batch) and are never part of a failover chain, so this is a pure hierarchy change:
+  message text is unchanged and `catch (\RuntimeException $e)` still catches them. Reported by contextchatbot.
+
+### Exception hierarchy
+
+Every exception the package throws for a provider, transport, capability or validation problem extends
+`MacroLLMException`, which extends `\RuntimeException`. `catch (MacroLLMException $e)` now catches
+everything the package throws for those problems, including connection failures and unsupported
+capabilities. See `skills/macro-llm-php/references/exceptions.md` for the full catalog and the small,
+deliberate set of programmer-error exceptions (`\InvalidArgumentException` / `\LogicException`) that stay
+outside this hierarchy.
+
 ## [0.4.2] - 2026-12-28
 
 ### Fixed

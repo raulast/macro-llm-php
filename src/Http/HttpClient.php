@@ -8,6 +8,7 @@ use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\BadResponseException;
 use MacroLLM\Exception\ProviderRequestException;
+use MacroLLM\Exception\ProviderUnreachableException;
 use MacroLLM\Observability\Observation;
 use MacroLLM\Observability\ObserverInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -213,7 +214,7 @@ final class HttpClient
                 (string) $e->getResponse()->getBody(),
             );
         } catch (ConnectException $e) {
-            throw new \RuntimeException('Connection failed: ' . $e->getMessage(), 0, $e);
+            throw new ProviderUnreachableException($this->providerName, $this->baseUrl, $e->getMessage(), $e);
         }
     }
 

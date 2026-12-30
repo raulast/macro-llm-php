@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace MacroLLM\Tests\Unit;
 
+use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
+use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use MacroLLM\Config\Config;
 use MacroLLM\Config\ProviderConfig;
+use MacroLLM\Exception\MacroLLMException;
 use MacroLLM\Exception\ProviderFailoverException;
 use MacroLLM\Exception\ProviderRequestException;
+use MacroLLM\Exception\ProviderUnreachableException;
 use MacroLLM\MacroLLM;
 use MacroLLM\Message\InternalMessage;
 use MacroLLM\Message\InternalRequest;
@@ -196,6 +200,54 @@ final class FailoverTest extends TestCase
             $terminal->response?->providerName,
             'the terminal chunk carries the identity of whoever eventually answered',
         );
+    }
+
+    public function test_a_connection_failure_on_the_primary_hands_over(): void
+    {
+        $history = [];
+        $llm = $this->makeLLM(
+            [
+                new ConnectException('cURL error 7: Failed to connect', new Request('POST', 'http://primary.test/chat/completions')),
+                new Response(200, [], self::ANTHROPIC_REPLY),
+            ],
+            fallback: ['anthropic'],
+            history: $history,
+        );
+
+        $response = $llm->chat($this->request());
+
+        $this->assertSame('from the secondary', $response->content);
+        $this->assertSame('anthropic', $response->providerName);
+        $this->assertCount(2, $history);
+    }
+
+    public function test_a_connection_failure_is_caught_by_macrollm_exception_with_the_provider_name(): void
+    {
+        $history = [];
+        $llm = $this->makeLLM(
+            [new ConnectException('cURL error 7: Failed to connect', new Request('POST', 'http://primary.test/chat/completions'))],
+            history: $history,
+        );
+
+        try {
+            $llm->chat($this->request());
+            $this->fail('Expected a ProviderUnreachableException.');
+        } catch (MacroLLMException $e) {
+            $this->assertInstanceOf(ProviderUnreachableException::class, $e);
+            $this->assertStringContainsString('openai', $e->getMessage());
+        }
+    }
+
+    public function test_a_connection_failure_is_still_caught_by_runtime_exception(): void
+    {
+        $history = [];
+        $llm = $this->makeLLM(
+            [new ConnectException('cURL error 7: Failed to connect', new Request('POST', 'http://primary.test/chat/completions'))],
+            history: $history,
+        );
+
+        $this->expectException(\RuntimeException::class);
+        $llm->chat($this->request());
     }
 
     /** A secondary that fails on the request's own terms stops the chain right there. */

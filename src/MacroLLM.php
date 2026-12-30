@@ -15,6 +15,7 @@ use MacroLLM\Exception\MissingApiKeyException;
 use MacroLLM\Exception\ProviderFailoverException;
 use MacroLLM\Exception\ProviderRequestException;
 use MacroLLM\Exception\StreamInterruptedException;
+use MacroLLM\Exception\UnsupportedCapabilityException;
 use MacroLLM\Http\HttpClient;
 use MacroLLM\Message\FinishReason;
 use MacroLLM\Message\InternalRequest;
@@ -500,11 +501,11 @@ final class MacroLLM
         \MacroLLM\Message\EmbeddingRequest $request,
         ?string $provider = null,
     ): \MacroLLM\Message\EmbeddingResponse {
-        $name     = $provider ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+        $name     = $provider ?? $this->config->defaultProvider() ?? throw new UnsupportedCapabilityException('No provider configured.');
         $instance = $this->providers->get($name);
 
         if (!$instance instanceof \MacroLLM\Contract\EmbeddingProviderInterface) {
-            throw new \RuntimeException("Provider '{$name}' does not support embeddings. Use a provider that implements EmbeddingProviderInterface.");
+            throw new UnsupportedCapabilityException("Provider '{$name}' does not support embeddings. Use a provider that implements EmbeddingProviderInterface.");
         }
 
         return $this->observeCapability(
@@ -526,11 +527,11 @@ final class MacroLLM
         \MacroLLM\Message\ImageRequest $request,
         ?string $provider = null,
     ): \MacroLLM\Message\ImageResponse {
-        $name     = $provider ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+        $name     = $provider ?? $this->config->defaultProvider() ?? throw new UnsupportedCapabilityException('No provider configured.');
         $instance = $this->providers->get($name);
 
         if (!$instance instanceof \MacroLLM\Contract\ImageProviderInterface) {
-            throw new \RuntimeException("Provider '{$name}' does not support image generation. Use a provider that implements ImageProviderInterface.");
+            throw new UnsupportedCapabilityException("Provider '{$name}' does not support image generation. Use a provider that implements ImageProviderInterface.");
         }
 
         return $this->observeCapability(
@@ -549,11 +550,11 @@ final class MacroLLM
         \MacroLLM\Message\AudioRequest $request,
         ?string $provider = null,
     ): \MacroLLM\Message\AudioResponse {
-        $name     = $provider ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+        $name     = $provider ?? $this->config->defaultProvider() ?? throw new UnsupportedCapabilityException('No provider configured.');
         $instance = $this->providers->get($name);
 
         if (!$instance instanceof \MacroLLM\Contract\AudioProviderInterface) {
-            throw new \RuntimeException("Provider '{$name}' does not support audio synthesis. Use a provider that implements AudioProviderInterface.");
+            throw new UnsupportedCapabilityException("Provider '{$name}' does not support audio synthesis. Use a provider that implements AudioProviderInterface.");
         }
 
         return $this->observeCapability(
@@ -572,11 +573,11 @@ final class MacroLLM
         \MacroLLM\Message\TranscriptionRequest $request,
         ?string $provider = null,
     ): \MacroLLM\Message\TranscriptionResponse {
-        $name     = $provider ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+        $name     = $provider ?? $this->config->defaultProvider() ?? throw new UnsupportedCapabilityException('No provider configured.');
         $instance = $this->providers->get($name);
 
         if (!$instance instanceof \MacroLLM\Contract\AudioProviderInterface) {
-            throw new \RuntimeException("Provider '{$name}' does not support transcription. Use a provider that implements AudioProviderInterface.");
+            throw new UnsupportedCapabilityException("Provider '{$name}' does not support transcription. Use a provider that implements AudioProviderInterface.");
         }
 
         return $this->observeCapability(
@@ -595,11 +596,11 @@ final class MacroLLM
         \MacroLLM\Message\TranslationRequest $request,
         ?string $provider = null,
     ): \MacroLLM\Message\TranscriptionResponse {
-        $name     = $provider ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+        $name     = $provider ?? $this->config->defaultProvider() ?? throw new UnsupportedCapabilityException('No provider configured.');
         $instance = $this->providers->get($name);
 
         if (!$instance instanceof \MacroLLM\Contract\TranslationProviderInterface) {
-            throw new \RuntimeException("Provider '{$name}' does not support translation. Use a provider that implements TranslationProviderInterface.");
+            throw new UnsupportedCapabilityException("Provider '{$name}' does not support translation. Use a provider that implements TranslationProviderInterface.");
         }
 
         return $this->observeCapability(
@@ -618,11 +619,11 @@ final class MacroLLM
         \MacroLLM\Message\RerankingRequest $request,
         ?string $provider = null,
     ): \MacroLLM\Message\RerankingResponse {
-        $name     = $provider ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+        $name     = $provider ?? $this->config->defaultProvider() ?? throw new UnsupportedCapabilityException('No provider configured.');
         $instance = $this->providers->get($name);
 
         if (!$instance instanceof \MacroLLM\Contract\RerankingProviderInterface) {
-            throw new \RuntimeException("Provider '{$name}' does not support reranking. Use a provider that implements RerankingProviderInterface.");
+            throw new UnsupportedCapabilityException("Provider '{$name}' does not support reranking. Use a provider that implements RerankingProviderInterface.");
         }
 
         return $this->observeCapability(
@@ -641,11 +642,11 @@ final class MacroLLM
         \MacroLLM\Decision\DecisionRequest $request,
         ?string $provider = null,
     ): \MacroLLM\Decision\DecisionResponse {
-        $name     = $provider ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+        $name     = $provider ?? $this->config->defaultProvider() ?? throw new UnsupportedCapabilityException('No provider configured.');
         $instance = $this->providers->get($name);
 
         if (!$instance instanceof \MacroLLM\Contract\DecisionProviderInterface) {
-            throw new \RuntimeException("Provider '{$name}' does not support decisions. Use a provider that implements DecisionProviderInterface.");
+            throw new UnsupportedCapabilityException("Provider '{$name}' does not support decisions. Use a provider that implements DecisionProviderInterface.");
         }
 
         return $this->observeCapability(
@@ -665,11 +666,11 @@ final class MacroLLM
      */
     public function batchSubmit(array $requestsByCustomId, ?string $provider = null): \MacroLLM\Batch\BatchJob
     {
-        $name = $provider ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+        $name = $provider ?? $this->config->defaultProvider() ?? throw new UnsupportedCapabilityException('No provider configured.');
         $instance = $this->providers->get($name);
 
         if (!$instance instanceof \MacroLLM\Contract\BatchProviderInterface) {
-            throw new \RuntimeException("Provider '{$name}' does not support batch submission. Use a provider that implements BatchProviderInterface.");
+            throw new UnsupportedCapabilityException("Provider '{$name}' does not support batch submission. Use a provider that implements BatchProviderInterface.");
         }
 
         return $this->observeCapability(
@@ -685,11 +686,11 @@ final class MacroLLM
     {
         $jobId = $id instanceof \MacroLLM\Batch\BatchJob ? $id->id : $id;
         $name = $provider ?? ($id instanceof \MacroLLM\Batch\BatchJob ? $id->provider : null)
-            ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+            ?? $this->config->defaultProvider() ?? throw new UnsupportedCapabilityException('No provider configured.');
         $instance = $this->providers->get($name);
 
         if (!$instance instanceof \MacroLLM\Contract\BatchProviderInterface) {
-            throw new \RuntimeException("Provider '{$name}' does not support batch status. Use a provider that implements BatchProviderInterface.");
+            throw new UnsupportedCapabilityException("Provider '{$name}' does not support batch status. Use a provider that implements BatchProviderInterface.");
         }
 
         return $this->observeCapability(
@@ -705,11 +706,11 @@ final class MacroLLM
     {
         $jobId = $id instanceof \MacroLLM\Batch\BatchJob ? $id->id : $id;
         $name = $provider ?? ($id instanceof \MacroLLM\Batch\BatchJob ? $id->provider : null)
-            ?? $this->config->defaultProvider() ?? throw new \RuntimeException('No provider configured.');
+            ?? $this->config->defaultProvider() ?? throw new UnsupportedCapabilityException('No provider configured.');
         $instance = $this->providers->get($name);
 
         if (!$instance instanceof \MacroLLM\Contract\BatchProviderInterface) {
-            throw new \RuntimeException("Provider '{$name}' does not support batch cancel. Use a provider that implements BatchProviderInterface.");
+            throw new UnsupportedCapabilityException("Provider '{$name}' does not support batch cancel. Use a provider that implements BatchProviderInterface.");
         }
 
         return $this->observeCapability(
@@ -732,7 +733,7 @@ final class MacroLLM
         $instance = $this->providers->get($job->provider);
 
         if (!$instance instanceof \MacroLLM\Contract\BatchProviderInterface) {
-            throw new \RuntimeException("Provider '{$job->provider}' does not support batch results. Use a provider that implements BatchProviderInterface.");
+            throw new UnsupportedCapabilityException("Provider '{$job->provider}' does not support batch results. Use a provider that implements BatchProviderInterface.");
         }
 
         $requestId = self::newRequestId();
@@ -1007,7 +1008,7 @@ final class MacroLLM
             return array_key_first($all);
         }
 
-        throw new \RuntimeException('No provider available. Register at least one provider or set a default.');
+        throw new UnsupportedCapabilityException('No provider available. Register at least one provider or set a default.');
     }
 
     /**

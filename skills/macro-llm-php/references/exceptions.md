@@ -2,16 +2,30 @@
 
 Every exception the package throws, where it lives, how it is constructed, and when it fires.
 
+## Exception hierarchy
+
+Every exception the package throws for a provider, transport, capability, or validation problem
+extends `MacroLLMException`, which itself extends `\RuntimeException`. This is why `catch
+(MacroLLMException $e)` catches everything the package can throw for those problems, and
+`catch (\RuntimeException $e)` — the pre-0.4.3 habit — still works unchanged.
+
+A small, deliberate set of exceptions stays outside this hierarchy: `\InvalidArgumentException` and
+`\LogicException` for programmer errors raised at construction time, before any request exists —
+`AgentConfig`, `Handoff`, `DenyPatternGuardrail`, `ContextWindow`, a malformed `ResponseFormat`, and
+`MediaFile::url()`. These are misuse of the API, not request or provider failures, so they are never
+caught by `MacroLLMException` and never fail over.
+
 ## Exception catalog
 
-All package exceptions live in the `MacroLLM\Exception` namespace. `MacroLLMException` is the abstract
-base; the twenty-two concrete classes below extend it.
+`MacroLLMException` is the abstract base; the concrete classes below extend it.
 
 | Exception | Namespace | Constructor args (descriptive shorthand) | When thrown |
 |---|---|---|---|
 | `MacroLLMException` | `MacroLLM\Exception` | — | Abstract base |
 | `UnregisteredProviderException` | `MacroLLM\Exception` | `string $providerName` | Macro called for unknown provider |
 | `ProviderRequestException` | `MacroLLM\Exception` | `?string $provider, int $status, string $body, ?string $endpoint = null` | HTTP 4xx/5xx from provider API |
+| `ProviderUnreachableException` | `MacroLLM\Exception` | `?string $providerName, string $endpoint, string $curlMessage, ?\Throwable $previous = null` | The transport could not connect at all (Guzzle `ConnectException` — DNS, refused connection, TLS, timeout); failoverable with reason `connection_failed`, same as the plain `\RuntimeException` it replaces |
+| `UnsupportedCapabilityException` | `MacroLLM\Exception` | message only | No provider is configured, or the resolved provider does not implement the interface a capability needs (embeddings, images, audio, transcription, translation, reranking, decisions, batch); thrown before any request, never inside the failover chain |
 | `SchemaException` | `MacroLLM\Exception` | static factories, e.g. `unsupportedKeyword()` | A JSON Schema cannot be expressed in the target provider dialect |
 | `StructuredOutputUnsupportedException` | `MacroLLM\Exception` | `conflictsWith()` | The provider cannot honour structured output for this request at all |
 | `SchemaValidationException` | `MacroLLM\Exception` | static factories, e.g. `valueMismatch()` | A value does not match a schema, or the schema cannot be enforced |
@@ -49,6 +63,8 @@ Two exceptions carry recoverable state beyond the standard message and code:
 | `ProviderRequestException` | `$e->responseBody` | Raw error body from the endpoint |
 | `ProviderRequestException` | `$e->providerName` | Provider resolved for the request, or `null` when the transport raised the failure before attribution (HC-11) |
 | `ProviderRequestException` | `$e->endpoint` | Base URL the request was sent to |
+| `ProviderUnreachableException` | `$e->providerName` | Provider resolved for the request, or `null` when the transport does not know which provider it serves |
+| `ProviderUnreachableException` | `$e->endpoint` | Base URL the request was sent to |
 | `SchemaException` | `$e->reason` | `unsupported_keyword`, `recursive_reference`, `unresolvable_reference`, `root_not_object` or `conflicting_reference_sibling` |
 | `SchemaException` | `$e->path` | Where the schema failed, e.g. `$.properties.address.additionalProperties` |
 | `SchemaException` | `$e->keyword` / `$e->reference` / `$e->declaredType` | The offending keyword, `$ref`, or declared root type — whichever caused it |

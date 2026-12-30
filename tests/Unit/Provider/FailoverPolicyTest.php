@@ -8,6 +8,7 @@ use MacroLLM\Config\Config;
 use MacroLLM\Config\ProviderConfig;
 use MacroLLM\Exception\MissingApiKeyException;
 use MacroLLM\Exception\ProviderRequestException;
+use MacroLLM\Exception\ProviderUnreachableException;
 use MacroLLM\Exception\SchemaException;
 use MacroLLM\Exception\StructuredOutputUnsupportedException;
 use MacroLLM\Exception\UnregisteredProviderException;
@@ -55,6 +56,19 @@ final class FailoverPolicyTest extends TestCase
         $this->assertTrue(
             FailoverPolicy::isFailoverable(new \RuntimeException('Connection failed: Connection refused')),
         );
+    }
+
+    /**
+     * ProviderUnreachableException is a MacroLLMException subclass, so without an explicit check it would
+     * fall into the generic "any other MacroLLMException is not failoverable" branch. A connection failure
+     * must stay failoverable regardless of which class carries it.
+     */
+    public function test_a_provider_unreachable_exception_is_failoverable(): void
+    {
+        $failure = new ProviderUnreachableException('ollama', 'http://localhost:11434', 'cURL error 28: timed out');
+
+        $this->assertTrue(FailoverPolicy::isFailoverable($failure));
+        $this->assertSame('connection_failed', FailoverPolicy::reason($failure));
     }
 
     /**

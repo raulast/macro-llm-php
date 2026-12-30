@@ -8,6 +8,7 @@ use MacroLLM\Config\ProviderConfig;
 use MacroLLM\Contract\AudioProviderInterface;
 use MacroLLM\Contract\ProviderInterface;
 use MacroLLM\Exception\MissingApiKeyException;
+use MacroLLM\Exception\UnsupportedCapabilityException;
 use MacroLLM\Message\AudioRequest;
 use MacroLLM\Message\AudioResponse;
 use MacroLLM\Message\FinishReason;
@@ -91,7 +92,7 @@ final class ElevenLabsProvider implements ProviderInterface, AudioProviderInterf
     {
         // ElevenLabs has a STT endpoint but it's not in the free tier
         // Transcription requests should use a different provider (e.g. groq/whisper)
-        throw new \RuntimeException("ElevenLabs does not support transcription on the free tier. Use 'groq' or 'openai' for STT.");
+        throw new UnsupportedCapabilityException("ElevenLabs does not support transcription on the free tier. Use 'groq' or 'openai' for STT.");
     }
 
     // ── ProviderInterface stubs (ElevenLabs is TTS-only) ────────────────────
